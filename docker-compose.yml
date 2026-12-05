@@ -1,0 +1,25 @@
+# SQL Server 2022 (Developer Edition) para desenvolvimento local do PFM.
+# A API roda fora do Docker (Visual Studio / dotnet run) e conecta em localhost,1433.
+# A senha do sa vem do arquivo .env (fora do git). Veja .env.example.
+services:
+  sqlserver:
+    image: mcr.microsoft.com/mssql/server:2022-latest
+    container_name: pfm-sqlserver
+    environment:
+      ACCEPT_EULA: "Y"
+      MSSQL_PID: "Developer"
+      MSSQL_SA_PASSWORD: "${MSSQL_SA_PASSWORD:?Defina MSSQL_SA_PASSWORD no arquivo .env}"
+    ports:
+      - "1433:1433"
+    volumes:
+      - pfm-sqlserver-data:/var/opt/mssql
+    healthcheck:
+      test: ["CMD-SHELL", "/opt/mssql-tools18/bin/sqlcmd -S localhost -U sa -P \"$${MSSQL_SA_PASSWORD}\" -C -Q \"SELECT 1\" -b -o /dev/null"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+      start_period: 20s
+    restart: unless-stopped
+
+volumes:
+  pfm-sqlserver-data:
