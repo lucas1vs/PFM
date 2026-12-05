@@ -52,7 +52,7 @@ Pré-requisitos: .NET 11 SDK, Docker Desktop.
 1. Copie `.env.example` para `.env` e defina uma senha forte para o `sa` (o `.env` não vai para o git).
 2. Suba o SQL Server: `docker compose up -d`
 3. Configure a connection string nos User Secrets da API (nunca no `appsettings`):
-   `dotnet user-secrets set "ConnectionStrings:DefaultConnection" "Server=localhost,1433;Database=PFM;User Id=sa;Password=<senha do .env>;TrustServerCertificate=True;Encrypt=True" --project src/PFM.API`
+   `dotnet user-secrets set "ConnectionStrings:DefaultConnection" "Server=127.0.0.1,1433;Database=PFM;User Id=sa;Password=<senha do .env>;TrustServerCertificate=True;Encrypt=True" --project src/PFM.API`
 4. Restaure as ferramentas e aplique as migrations:
    `dotnet tool restore`
    `dotnet ef database update --project src/PFM.Infrastructure --startup-project src/PFM.API`

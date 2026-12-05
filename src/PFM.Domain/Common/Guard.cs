@@ -1,3 +1,5 @@
+using System.Text;
+
 namespace PFM.Domain.Common;
 
 /// <summary>
@@ -15,10 +17,15 @@ internal static class Guard
         return value;
     }
 
-    /// <summary>Exige um nome não vazio, remove espaços das pontas e limita o tamanho.</summary>
+    /// <summary>
+    /// Exige um nome não vazio, normaliza para Unicode NFC, remove espaços das pontas e limita o tamanho.
+    /// A normalização faz "ç" composto (U+00E7) e decomposto ("c" + U+0327) virarem o mesmo texto,
+    /// para que a unicidade de nomes no banco não seja contornada pela forma de escrita.
+    /// O limite de caracteres é verificado depois de normalizar.
+    /// </summary>
     public static string Name(string? value, int maxLength, string fieldName = "Nome")
     {
-        var trimmed = value?.Trim();
+        var trimmed = value?.Normalize(NormalizationForm.FormC).Trim();
 
         if (string.IsNullOrEmpty(trimmed))
         {

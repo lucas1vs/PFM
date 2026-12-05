@@ -1,5 +1,7 @@
 # SQL Server 2022 (Developer Edition) para desenvolvimento local do PFM.
-# A API roda fora do Docker (Visual Studio / dotnet run) e conecta em localhost,1433.
+# A API roda fora do Docker (Visual Studio / dotnet run) e conecta em 127.0.0.1,1433.
+# A porta é publicada só em 127.0.0.1 (use 127.0.0.1, não "localhost", na connection string):
+# outras máquinas da rede não alcançam o SQL Server.
 # A senha do sa vem do arquivo .env (fora do git). Veja .env.example.
 services:
   sqlserver:
@@ -10,7 +12,7 @@ services:
       MSSQL_PID: "Developer"
       MSSQL_SA_PASSWORD: "${MSSQL_SA_PASSWORD:?Defina MSSQL_SA_PASSWORD no arquivo .env}"
     ports:
-      - "1433:1433"
+      - "127.0.0.1:1433:1433"
     volumes:
       - pfm-sqlserver-data:/var/opt/mssql
     healthcheck:

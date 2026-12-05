@@ -78,6 +78,27 @@ public sealed class CaseInsensitiveNameTests(SqlServerFixture db)
     }
 
     [Fact]
+    public async Task Fonte_ComAcentoCompostoEDecomposto_ColideNoIndiceUnico()
+    {
+        var user = await db.CreateUserAsync(Database);
+        await SaveInCaseSensitiveDbAsync(user, FinancialSource.Create(user, "Poupança", FinancialSourceType.BankAccount, Now));
+
+        // Mesma palavra com "c" + cedilha combinante: o domínio normaliza para NFC e o banco recusa.
+        await Assert.ThrowsAsync<DbUpdateException>(() => SaveInCaseSensitiveDbAsync(
+            user, FinancialSource.Create(user, "Poupança", FinancialSourceType.BankAccount, Now)));
+    }
+
+    [Fact]
+    public async Task Categoria_ComAcentoCompostoEDecomposto_ColideNoIndiceUnico()
+    {
+        var user = await db.CreateUserAsync(Database);
+        await SaveInCaseSensitiveDbAsync(user, Category.Create(user, "Educação", CategoryKind.Expense, Now));
+
+        await Assert.ThrowsAsync<DbUpdateException>(() => SaveInCaseSensitiveDbAsync(
+            user, Category.Create(user, "Educação", CategoryKind.Expense, Now)));
+    }
+
+    [Fact]
     public async Task CategoriaPrincipal_ComMesmoNomeEmOutraCaixa_EhRecusada()
     {
         var user = await db.CreateUserAsync(Database);
