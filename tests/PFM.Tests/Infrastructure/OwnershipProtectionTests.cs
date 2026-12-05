@@ -273,7 +273,8 @@ public sealed class OwnershipProtectionTests(SqlServerFixture db)
         var tracked = await contextA.Categories.SingleAsync(c => c.Id == subOfA.Id);
         contextA.Entry(tracked).Property(c => c.ParentId).CurrentValue = rootOfB.Id;
 
-        await Assert.ThrowsAsync<OwnershipViolationException>(() => contextA.SaveChangesAsync());
+        // A categoria principal é imutável: a troca é recusada antes mesmo de checar a dona.
+        await Assert.ThrowsAsync<DomainException>(() => contextA.SaveChangesAsync());
     }
 
     // ---------------- Remoção ----------------

@@ -42,6 +42,13 @@ try
     {
         app.MapOpenApi();
         app.MapScalarApiReference();
+
+        // Swagger UI em /swagger, lendo o mesmo documento OpenAPI nativo (sem o gerador do Swashbuckle).
+        app.UseSwaggerUI(options =>
+        {
+            options.RoutePrefix = "swagger";
+            options.SwaggerEndpoint("/openapi/v1.json", "PFM API v1");
+        });
     }
 
     app.UseHttpsRedirection();

@@ -18,7 +18,8 @@ internal sealed class FinancialSourceConfiguration : IEntityTypeConfiguration<Fi
 
         builder.Property(source => source.Name)
             .IsRequired()
-            .HasMaxLength(FinancialSource.NameMaxLength);
+            .HasMaxLength(FinancialSource.NameMaxLength)
+            .UseCollation(SqlCollations.CaseInsensitive);
 
         builder.Property(source => source.Type)
             .IsRequired()
@@ -35,7 +36,7 @@ internal sealed class FinancialSourceConfiguration : IEntityTypeConfiguration<Fi
             .HasForeignKey(source => source.UserId)
             .OnDelete(DeleteBehavior.Restrict);
 
-        // Nome único por usuário. A collation padrão do SQL Server (CI) não diferencia maiúsculas.
+        // Nome único por usuário, sem diferenciar maiúsculas (collation CI explícita na coluna).
         builder.HasIndex(source => new { source.UserId, source.Name }).IsUnique();
     }
 }

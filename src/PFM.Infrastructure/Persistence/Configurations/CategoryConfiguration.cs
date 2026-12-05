@@ -19,7 +19,8 @@ internal sealed class CategoryConfiguration : IEntityTypeConfiguration<Category>
 
         builder.Property(category => category.Name)
             .IsRequired()
-            .HasMaxLength(Category.NameMaxLength);
+            .HasMaxLength(Category.NameMaxLength)
+            .UseCollation(SqlCollations.CaseInsensitive);
 
         builder.Property(category => category.Kind)
             .IsRequired()
@@ -46,7 +47,7 @@ internal sealed class CategoryConfiguration : IEntityTypeConfiguration<Category>
             .IsRequired(false)
             .OnDelete(DeleteBehavior.Restrict);
 
-        // Nome único por (dono, categoria principal, tipo), sem diferenciar maiúsculas (collation CI).
+        // Nome único por (dono, categoria principal, tipo), sem diferenciar maiúsculas (collation CI explícita na coluna).
         // HasFilter(null): no SQL Server, NULLs contam como iguais no índice único, então isso também
         // impede duas globais iguais e duas principais iguais do mesmo usuário.
         builder.HasIndex(category => new { category.UserId, category.ParentId, category.Kind, category.Name })

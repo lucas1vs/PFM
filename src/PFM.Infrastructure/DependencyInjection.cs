@@ -27,6 +27,8 @@ public static class DependencyInjection
         services.AddHttpContextAccessor();
         services.AddScoped<ICurrentUser, HttpContextCurrentUser>();
 
+        // Não trocar por AddDbContextPool: o AppDbContext recebe o ICurrentUser no construtor, e um
+        // contexto reaproveitado do pool carregaria o usuário de outra requisição para o filtro global.
         services.AddDbContext<AppDbContext>(options =>
             options.UseSqlServer(connectionString, sql =>
                 sql.MigrationsAssembly(typeof(AppDbContext).Assembly.FullName)));

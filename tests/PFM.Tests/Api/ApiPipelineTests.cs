@@ -26,6 +26,33 @@ public sealed class ApiPipelineTests(PfmApiFactory factory) : IClassFixture<PfmA
     }
 
     [Fact]
+    public async Task SwaggerUi_EmDevelopment_Retorna200EApontaParaOOpenApiNativo()
+    {
+        using var client = factory.CreateClient();
+
+        using var page = await client.GetAsync("/swagger/index.html");
+        using var config = await client.GetAsync("/swagger/index.js");
+        var script = await config.Content.ReadAsStringAsync();
+
+        Assert.Equal(HttpStatusCode.OK, page.StatusCode);
+        Assert.Equal("text/html", page.Content.Headers.ContentType?.MediaType);
+        Assert.Equal(HttpStatusCode.OK, config.StatusCode);
+        Assert.Contains("/openapi/v1.json", script);
+    }
+
+    [Fact]
+    public async Task ScalarEOpenApi_ForaDeDevelopment_NaoSaoExpostos()
+    {
+        using var client = factory
+            .WithWebHostBuilder(builder => builder.UseEnvironment("Production"))
+            .CreateClient();
+
+        Assert.Equal(HttpStatusCode.NotFound, (await client.GetAsync("/openapi/v1.json")).StatusCode);
+        Assert.Equal(HttpStatusCode.NotFound, (await client.GetAsync("/swagger/index.html")).StatusCode);
+        Assert.Equal(HttpStatusCode.NotFound, (await client.GetAsync("/scalar/v1")).StatusCode);
+    }
+
+    [Fact]
     public async Task ExcecaoNaoTratada_Retorna500ProblemDetailsSemDetalhesInternos()
     {
         using var client = factory

@@ -7,6 +7,11 @@ namespace PFM.API.ErrorHandling;
 /// <summary>
 /// Último recurso para exceções não tratadas: registra o erro completo no log
 /// e devolve ao cliente um ProblemDetails 500 genérico, sem detalhes internos.
+/// <para>
+/// REQUISITO FUTURO (junto com os casos de uso, ver README "Requisitos pendentes"): classificar os erros
+/// esperados antes deste handler — DomainException → 400/422, OwnershipViolationException e
+/// DbUpdateConcurrencyException de dono forjado → 404, nome duplicado → 409, validação → 400.
+/// </para>
 /// </summary>
 internal sealed class GlobalExceptionHandler(
     IProblemDetailsService problemDetailsService,

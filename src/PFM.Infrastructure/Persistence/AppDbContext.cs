@@ -2,7 +2,6 @@ using System.Linq.Expressions;
 using Microsoft.AspNetCore.Identity;
 using Microsoft.AspNetCore.Identity.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore;
-using Microsoft.EntityFrameworkCore.ChangeTracking;
 using PFM.Application.Common;
 using PFM.Domain.Accounts;
 using PFM.Domain.Categories;
@@ -19,6 +18,8 @@ namespace PFM.Infrastructure.Persistence;
 /// <item><b>Gravação:</b> o <c>SaveChanges</c> recusa criar, alterar ou remover registros de outro usuário
 /// e registros globais. Em alterações e remoções o <c>UserId</c> é também conferido pelo próprio banco
 /// (coluna usada como token de concorrência no <c>WHERE</c> do UPDATE/DELETE).</item>
+/// <item><b>Hierarquia de categorias:</b> validada no <c>SaveChanges</c>, inclusive contra alterações
+/// feitas diretamente pelo ChangeTracker.</item>
 /// </list>
 /// </summary>
 public sealed class AppDbContext(DbContextOptions<AppDbContext> options, ICurrentUser currentUser)
@@ -40,12 +41,12 @@ public sealed class AppDbContext(DbContextOptions<AppDbContext> options, ICurren
     internal Guid? CurrentUserId => currentUser.UserId;
 
     /// <summary>
-    /// Libera a gravação de registros sem a checagem de dono, para processos internos
-    /// (ex.: cadastrar categorias globais, jobs). Precisa ser chamado explicitamente no código;
-    /// nenhuma requisição da API entra neste modo. As consultas continuam filtradas
-    /// (use <c>IgnoreQueryFilters</c> explicitamente quando um processo interno precisar ver tudo).
+    /// Libera a gravação de registros sem a checagem de dono. É <c>internal</c>: só componentes
+    /// controlados do próprio Infrastructure (ex.: <see cref="GlobalCategoryAdministration"/>) podem usá-lo;
+    /// a API e a Application não têm acesso. A validação da hierarquia de categorias continua valendo
+    /// e as consultas continuam filtradas.
     /// </summary>
-    public IDisposable BeginSystemOperation()
+    internal IDisposable BeginSystemOperation()
     {
         if (_systemOperation)
         {
@@ -73,15 +74,20 @@ public sealed class AppDbContext(DbContextOptions<AppDbContext> options, ICurren
     public override int SaveChanges(bool acceptAllChangesOnSuccess)
     {
         EnforceOwnership();
-        EnsureCategoryParentsAreVisible(ids => Categories.Where(c => ids.Contains(c.Id)).Select(ToParentInfo).ToList());
+        EnsureCategoryKindAndParentAreImmutable();
+        var ids = ParentIdsToLoad();
+        var parents = ids.Count == 0 ? [] : ParentsQuery(ids).ToList();
+        EnsureCategoryHierarchy(parents);
         return base.SaveChanges(acceptAllChangesOnSuccess);
     }
 
     public override async Task<int> SaveChangesAsync(bool acceptAllChangesOnSuccess, CancellationToken cancellationToken = default)
     {
         EnforceOwnership();
-        var parents = await LoadVisibleParentsAsync(cancellationToken);
-        EnsureCategoryParentsAreVisible(_ => parents);
+        EnsureCategoryKindAndParentAreImmutable();
+        var ids = ParentIdsToLoad();
+        var parents = ids.Count == 0 ? [] : await ParentsQuery(ids).ToListAsync(cancellationToken);
+        EnsureCategoryHierarchy(parents);
         return await base.SaveChangesAsync(acceptAllChangesOnSuccess, cancellationToken);
     }
 
@@ -172,65 +178,96 @@ public sealed class AppDbContext(DbContextOptions<AppDbContext> options, ICurren
         }
     }
 
-    private sealed record ParentInfo(Guid Id, Guid? ParentId, CategoryKind Kind);
-
-    private static readonly Expression<Func<Category, ParentInfo>> ToParentInfo =
-        c => new ParentInfo(c.Id, c.ParentId, c.Kind);
-
-    private List<Guid> ParentIdsToVerify() =>
-        _systemOperation
-            ? []
-            : ChangeTracker.Entries<Category>()
-                .Where(e => e.State == EntityState.Added
-                            || (e.State == EntityState.Modified && e.Property(c => c.ParentId).IsModified))
-                .Select(e => e.Entity.ParentId)
-                .OfType<Guid>()
-                .Where(id => !IsAddedHere(id))
-                .Distinct()
-                .ToList();
-
-    private bool IsAddedHere(Guid categoryId) =>
-        ChangeTracker.Entries<Category>().Any(e => e.State == EntityState.Added && e.Entity.Id == categoryId);
-
-    private async Task<List<ParentInfo>> LoadVisibleParentsAsync(CancellationToken cancellationToken)
+    /// <summary>
+    /// O domínio não oferece operação para mudar o tipo nem a categoria principal depois da criação.
+    /// Bloquear essas alterações aqui impede, por construção, qualquer inconsistência entre a principal
+    /// e suas subcategorias (troca de tipo de um lado só, subcategoria virando principal, terceiro nível etc.).
+    /// </summary>
+    private void EnsureCategoryKindAndParentAreImmutable()
     {
-        var ids = ParentIdsToVerify();
-        return ids.Count == 0
-            ? []
-            : await Categories.Where(c => ids.Contains(c.Id)).Select(ToParentInfo).ToListAsync(cancellationToken);
+        foreach (var entry in ChangeTracker.Entries<Category>())
+        {
+            if (entry.State == EntityState.Modified
+                && (entry.Property(c => c.Kind).IsModified || entry.Property(c => c.ParentId).IsModified))
+            {
+                throw new DomainException("O tipo e a categoria principal de uma categoria não podem ser alterados.");
+            }
+        }
+    }
+
+    private sealed record ParentInfo(Guid Id, Guid? ParentId, CategoryKind Kind, DateTimeOffset? ArchivedAt);
+
+    /// <summary>Principais de subcategorias novas que não estão sendo criadas neste mesmo SaveChanges.</summary>
+    private List<Guid> ParentIdsToLoad()
+    {
+        var addedHere = AddedCategories().Select(c => c.Id).ToHashSet();
+
+        return AddedCategories()
+            .Select(c => c.ParentId)
+            .OfType<Guid>()
+            .Where(id => !addedHere.Contains(id))
+            .Distinct()
+            .ToList();
     }
 
     /// <summary>
-    /// A categoria principal de uma subcategoria precisa ser visível ao usuário (própria ou global),
-    /// ser de primeiro nível e ter o mesmo tipo. A consulta passa pelo filtro global, então a categoria
-    /// de outro usuário simplesmente "não existe" aqui.
+    /// Para o usuário, a consulta passa pelo filtro global: a categoria de outro usuário "não existe".
+    /// Em operação de sistema, a existência é verificada sem filtro.
     /// </summary>
-    private void EnsureCategoryParentsAreVisible(Func<List<Guid>, List<ParentInfo>> loadVisibleParents)
+    private IQueryable<ParentInfo> ParentsQuery(List<Guid> ids)
     {
-        var ids = ParentIdsToVerify();
-        if (ids.Count == 0)
+        var source = _systemOperation ? Categories.IgnoreQueryFilters() : Categories;
+        return source
+            .Where(c => ids.Contains(c.Id))
+            .Select(c => new ParentInfo(c.Id, c.ParentId, c.Kind, c.ArchivedAt));
+    }
+
+    /// <summary>
+    /// Toda subcategoria nova precisa de uma principal visível, de primeiro nível, do mesmo tipo e ativa.
+    /// Vale também quando a principal está sendo criada no mesmo SaveChanges.
+    /// </summary>
+    private void EnsureCategoryHierarchy(List<ParentInfo> loadedParents)
+    {
+        var parents = loadedParents.ToDictionary(p => p.Id);
+        foreach (var added in AddedCategories())
         {
-            return;
+            parents.TryAdd(added.Id, new ParentInfo(added.Id, added.ParentId, added.Kind, added.ArchivedAt));
         }
 
-        var parents = loadVisibleParents(ids).ToDictionary(p => p.Id);
-
-        foreach (var entry in ChangeTracker.Entries<Category>())
+        foreach (var category in AddedCategories())
         {
-            if (entry.Entity.ParentId is not Guid parentId || !ids.Contains(parentId))
+            if (category.ParentId is not Guid parentId)
             {
                 continue;
             }
 
-            if (!parents.TryGetValue(parentId, out var parent)
-                || parent.ParentId is not null
-                || parent.Kind != entry.Entity.Kind)
+            if (!parents.TryGetValue(parentId, out var parent))
             {
                 throw new OwnershipViolationException(
-                    "Gravação de Category recusada: a categoria principal não existe, não é visível ao usuário ou é inválida.");
+                    "Gravação de Category recusada: a categoria principal não existe ou não é visível ao usuário.");
+            }
+
+            if (parent.ParentId is not null)
+            {
+                throw new DomainException("Subcategorias não podem ter subcategorias (máximo de dois níveis).");
+            }
+
+            if (parent.Kind != category.Kind)
+            {
+                throw new DomainException("A subcategoria precisa ter o mesmo tipo da categoria principal.");
+            }
+
+            if (parent.ArchivedAt is not null)
+            {
+                throw new DomainException("Não é possível criar subcategoria em uma categoria arquivada.");
             }
         }
     }
+
+    private IEnumerable<Category> AddedCategories() =>
+        ChangeTracker.Entries<Category>()
+            .Where(e => e.State == EntityState.Added)
+            .Select(e => e.Entity);
 
     private sealed class SystemOperationScope(AppDbContext context) : IDisposable
     {
