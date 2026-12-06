@@ -48,6 +48,9 @@ public sealed class SqlServerFixture : IAsyncLifetime
 
     public Task DisposeAsync() => _container.DisposeAsync().AsTask();
 
+    /// <summary>Connection string do banco padrão (já migrado), para subir a API real nos testes.</summary>
+    internal string ConnectionString => _container.GetConnectionString();
+
     /// <summary>Cria um contexto "logado" como <paramref name="currentUserId"/> (null = anônimo).</summary>
     internal AppDbContext CreateContext(Guid? currentUserId, string? database = null)
     {

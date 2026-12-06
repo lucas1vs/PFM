@@ -1,10 +1,13 @@
 using System.Net;
+using System.Net.Http.Json;
 using System.Text.Json;
-using Microsoft.AspNetCore.Builder;
+using Microsoft.AspNetCore.Mvc.Testing;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Identity;
 using Microsoft.AspNetCore.TestHost;
 using Microsoft.Extensions.DependencyInjection;
+using PFM.API.Controllers;
+using PFM.Application.Auth;
 using PFM.Infrastructure.Identity;
 using PFM.Infrastructure.Persistence;
 
@@ -12,7 +15,6 @@ namespace PFM.Tests.Api;
 
 public sealed class ApiPipelineTests(PfmApiFactory factory) : IClassFixture<PfmApiFactory>
 {
-    private const string ThrowingPath = "/__tests/throw";
     private const string SecretExceptionMessage = "detalhe-interno-que-nao-pode-vazar";
 
     [Fact]
@@ -47,20 +49,30 @@ public sealed class ApiPipelineTests(PfmApiFactory factory) : IClassFixture<PfmA
             .WithWebHostBuilder(builder => builder.UseEnvironment("Production"))
             .CreateClient();
 
-        Assert.Equal(HttpStatusCode.NotFound, (await client.GetAsync("/openapi/v1.json")).StatusCode);
-        Assert.Equal(HttpStatusCode.NotFound, (await client.GetAsync("/swagger/index.html")).StatusCode);
-        Assert.Equal(HttpStatusCode.NotFound, (await client.GetAsync("/scalar/v1")).StatusCode);
+        // Fora de Development as rotas não existem; a política padrão (exigir login) responde 401
+        // antes mesmo de chegar ao 404 — nada da documentação é exposto.
+        foreach (var path in new[] { "/openapi/v1.json", "/swagger/index.html", "/scalar/v1" })
+        {
+            using var response = await client.GetAsync(path);
+            Assert.Equal(HttpStatusCode.Unauthorized, response.StatusCode);
+            Assert.DoesNotContain("openapi", await response.Content.ReadAsStringAsync(), StringComparison.OrdinalIgnoreCase);
+        }
     }
 
     [Fact]
     public async Task ExcecaoNaoTratada_Retorna500ProblemDetailsSemDetalhesInternos()
     {
+        // Um endpoint público real (login) cujo serviço lança: a exceção passa pelo UseExceptionHandler.
         using var client = factory
             .WithWebHostBuilder(builder => builder.ConfigureTestServices(services =>
-                services.AddTransient<IStartupFilter, ThrowingEndpointStartupFilter>()))
-            .CreateClient();
+                services.AddScoped<IAuthService, ThrowingAuthService>()))
+            .CreateClient(new WebApplicationFactoryClientOptions { BaseAddress = new Uri("https://localhost") });
 
-        using var response = await client.GetAsync(ThrowingPath);
+        var csrf = await client.GetFromJsonAsync<CsrfTokenResponse>("/api/v1/auth/csrf");
+        client.DefaultRequestHeaders.Add("X-CSRF-TOKEN", csrf!.Token);
+
+        using var response = await client.PostAsJsonAsync("/api/v1/auth/login",
+            new { email = "alguem@example.com", password = "Senha@Forte1" });
         var body = await response.Content.ReadAsStringAsync();
 
         Assert.Equal(HttpStatusCode.InternalServerError, response.StatusCode);
@@ -85,26 +97,22 @@ public sealed class ApiPipelineTests(PfmApiFactory factory) : IClassFixture<PfmA
         Assert.NotNull(services.GetRequiredService<AppDbContext>());
         Assert.NotNull(services.GetRequiredService<UserManager<AppUser>>());
         Assert.NotNull(services.GetRequiredService<RoleManager<IdentityRole<Guid>>>());
+        Assert.NotNull(services.GetRequiredService<SignInManager<AppUser>>());
+        Assert.NotNull(services.GetRequiredService<IAuthService>());
     }
 
-    /// <summary>
-    /// Acrescenta, depois de todo o pipeline da aplicação, um middleware que lança
-    /// uma exceção para <see cref="ThrowingPath"/>; assim ela passa pelo UseExceptionHandler real.
-    /// </summary>
-    private sealed class ThrowingEndpointStartupFilter : IStartupFilter
+    /// <summary>Serviço de autenticação que sempre lança, simulando uma falha inesperada.</summary>
+    private sealed class ThrowingAuthService : IAuthService
     {
-        public Action<IApplicationBuilder> Configure(Action<IApplicationBuilder> next) => app =>
-        {
-            next(app);
-            app.Use(async (context, nextMiddleware) =>
-            {
-                if (context.Request.Path.Equals(ThrowingPath, StringComparison.OrdinalIgnoreCase))
-                {
-                    throw new InvalidOperationException(SecretExceptionMessage);
-                }
+        public Task<RegisterResult> RegisterAsync(RegisterRequest request, CancellationToken cancellationToken = default) =>
+            throw new InvalidOperationException(SecretExceptionMessage);
 
-                await nextMiddleware(context);
-            });
-        };
+        public Task<LoginResult> LoginAsync(LoginRequest request, CancellationToken cancellationToken = default) =>
+            throw new InvalidOperationException(SecretExceptionMessage);
+
+        public Task LogoutAsync() => throw new InvalidOperationException(SecretExceptionMessage);
+
+        public Task<UserProfile?> GetProfileAsync(Guid userId, CancellationToken cancellationToken = default) =>
+            throw new InvalidOperationException(SecretExceptionMessage);
     }
 }

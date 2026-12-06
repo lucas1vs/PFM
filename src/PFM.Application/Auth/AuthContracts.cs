@@ -1,0 +1,31 @@
+namespace PFM.Application.Auth;
+
+/// <summary>Cadastro: nome de exibição, e-mail (login) e senha.</summary>
+public sealed record RegisterRequest(string Name, string Email, string Password);
+
+/// <summary>Login por e-mail e senha.</summary>
+public sealed record LoginRequest(string Email, string Password);
+
+/// <summary>Dados do usuário autenticado. O nome é usado para chamar o usuário; nunca o e-mail.</summary>
+public sealed record UserProfile(Guid Id, string Email, string Name);
+
+/// <summary>
+/// Resultado do cadastro. E-mail já cadastrado também resulta em <see cref="Accepted"/>,
+/// para não revelar quais e-mails existem.
+/// </summary>
+public sealed record RegisterResult(bool Accepted, IReadOnlyDictionary<string, string[]> Errors)
+{
+    public static RegisterResult Success { get; } = new(true, new Dictionary<string, string[]>());
+
+    public static RegisterResult Invalid(IReadOnlyDictionary<string, string[]> errors) => new(false, errors);
+}
+
+/// <summary>
+/// Resultado do login: sucesso ou falha genérica. O motivo real (e-mail inexistente, senha errada,
+/// conta bloqueada) só vai para o log, nunca para o cliente.
+/// </summary>
+public enum LoginResult
+{
+    Succeeded,
+    Failed,
+}

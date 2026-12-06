@@ -2,6 +2,7 @@ using Microsoft.AspNetCore.Identity;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
+using PFM.Application.Auth;
 using PFM.Application.Common;
 using PFM.Infrastructure.Identity;
 using PFM.Infrastructure.Persistence;
@@ -33,10 +34,38 @@ public static class DependencyInjection
             options.UseSqlServer(connectionString, sql =>
                 sql.MigrationsAssembly(typeof(AppDbContext).Assembly.FullName)));
 
-        services.AddIdentityCore<AppUser>()
+        services.AddIdentityCore<AppUser>(ConfigureIdentity)
             .AddRoles<IdentityRole<Guid>>()
-            .AddEntityFrameworkStores<AppDbContext>();
+            .AddEntityFrameworkStores<AppDbContext>()
+            .AddSignInManager();
+
+        services.AddScoped<IAuthService, IdentityAuthService>();
 
         return services;
+    }
+
+    /// <summary>Regras de conta combinadas para o projeto.</summary>
+    private static void ConfigureIdentity(IdentityOptions options)
+    {
+        // Senha "estilo Google": mínimo 8, com maiúscula, minúscula, número e caractere especial.
+        // O máximo (128) é validado no FluentValidation, antes de chegar ao Identity.
+        options.Password.RequiredLength = AuthRules.PasswordMinLength;
+        options.Password.RequireUppercase = true;
+        options.Password.RequireLowercase = true;
+        options.Password.RequireDigit = true;
+        options.Password.RequireNonAlphanumeric = true;
+        options.Password.RequiredUniqueChars = 1;
+
+        // Bloqueio: 5 tentativas erradas → 15 minutos, inclusive para contas novas.
+        options.Lockout.MaxFailedAccessAttempts = 5;
+        options.Lockout.DefaultLockoutTimeSpan = TimeSpan.FromMinutes(15);
+        options.Lockout.AllowedForNewUsers = true;
+
+        // Login por e-mail único (comparação pelo e-mail normalizado, sem diferenciar maiúsculas).
+        options.User.RequireUniqueEmail = true;
+
+        // Confirmação de e-mail ainda não implementada (pendência registrada no README).
+        options.SignIn.RequireConfirmedEmail = false;
+        options.SignIn.RequireConfirmedAccount = false;
     }
 }

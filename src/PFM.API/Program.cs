@@ -1,3 +1,4 @@
+using PFM.API.Auth;
 using PFM.API.ErrorHandling;
 using PFM.Application;
 using PFM.Infrastructure;
@@ -18,13 +19,21 @@ try
         .ReadFrom.Services(services)
         .Enrich.FromLogContext());
 
-    builder.Services.AddControllers();
+    builder.Services.AddControllers(options =>
+    {
+        // CSRF em todo método inseguro (POST/PUT/PATCH/DELETE), inclusive login e cadastro.
+        options.Filters.Add<AntiforgeryValidationFilter>();
+
+        // A validação (com mensagens em português) fica no FluentValidation, não no "required" implícito do MVC.
+        options.SuppressImplicitRequiredAttributeForNonNullableReferenceTypes = true;
+    });
     builder.Services.AddProblemDetails();
     builder.Services.AddExceptionHandler<GlobalExceptionHandler>();
     builder.Services.AddOpenApi();
 
     builder.Services.AddApplication();
     builder.Services.AddInfrastructure(builder.Configuration);
+    builder.Services.AddCookieAuthentication(builder.Configuration);
 
     var app = builder.Build();
 
@@ -40,10 +49,11 @@ try
 
     if (app.Environment.IsDevelopment())
     {
-        app.MapOpenApi();
-        app.MapScalarApiReference();
+        app.MapOpenApi().AllowAnonymous();
+        app.MapScalarApiReference().AllowAnonymous();
 
         // Swagger UI em /swagger, lendo o mesmo documento OpenAPI nativo (sem o gerador do Swashbuckle).
+        // É um middleware de arquivos estáticos antes do UseAuthorization, por isso fica acessível sem login.
         app.UseSwaggerUI(options =>
         {
             options.RoutePrefix = "swagger";
@@ -53,6 +63,9 @@ try
 
     app.UseHttpsRedirection();
 
+    app.UseRouting();
+    app.UseRateLimiter();
+    app.UseAuthentication();
     app.UseAuthorization();
 
     app.MapControllers();
