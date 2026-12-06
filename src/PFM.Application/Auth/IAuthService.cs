@@ -27,8 +27,11 @@ public interface IAuthService
     /// <summary>Reenvia o código do login pendente. <c>false</c> se não houver login pendente.</summary>
     Task<bool> ResendLoginCodeAsync(CancellationToken cancellationToken = default);
 
-    /// <summary>Encerra a sessão e revoga todas as sessões e dispositivos confiáveis do usuário.</summary>
-    Task LogoutAsync();
+    /// <summary>
+    /// Encerra a sessão atual (sempre) e tenta revogar todas as sessões e dispositivos confiáveis do usuário.
+    /// O resultado diz se a revogação de fato aconteceu.
+    /// </summary>
+    Task<LogoutResult> LogoutAsync();
 
     Task<UserProfile?> GetProfileAsync(Guid userId, CancellationToken cancellationToken = default);
 }

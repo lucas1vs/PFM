@@ -18,7 +18,7 @@ namespace PFM.Infrastructure.Identity;
 /// </list>
 /// </summary>
 internal sealed class IdentityAuthService(
-    UserManager<AppUser> userManager,
+    AppUserManager userManager,
     SignInManager<AppUser> signInManager,
     IEmailSender emailSender,
     ILogger<IdentityAuthService> logger) : IAuthService
@@ -97,20 +97,31 @@ internal sealed class IdentityAuthService(
             return false;
         }
 
-        var result = await userManager.ConfirmEmailAsync(user, AuthRules.NormalizeCode(request.Code));
+        // Confirma e passa a exigir código no login no mesmo UPDATE (contas antigas não exigiam): não existe o estado
+        // "e-mail confirmado, mas sem código no login". Ver AppUserManager.ConfirmEmailAndRequireCodeAsync.
+        var result = await userManager.ConfirmEmailAndRequireCodeAsync(user, AuthRules.NormalizeCode(request.Code));
         if (!result.Succeeded)
         {
-            // Código errado conta para o bloqueio, como senha errada (impede tentar os 10^6 códigos).
-            await userManager.AccessFailedAsync(user);
-            logger.LogInformation("Confirmação recusada: código inválido para o usuário {UserId}.", user.Id);
+            if (result.Errors.Any(e => e.Code == nameof(IdentityErrorDescriber.InvalidToken)))
+            {
+                // Código errado conta para o bloqueio, como senha errada (impede tentar os 10^6 códigos).
+                await RegisterFailedAttemptAsync(user);
+                logger.LogInformation("Confirmação recusada: código inválido para o usuário {UserId}.", user.Id);
+                return false;
+            }
+
+            // O código estava certo, mas a gravação não aconteceu (concorrência repetida ou bloqueio no meio do
+            // caminho): não conta como tentativa errada.
+            logger.LogWarning("Confirmação não gravada para o usuário {UserId}: {Errors}.", user.Id, ErrorCodes(result));
             return false;
         }
 
-        await userManager.ResetAccessFailedCountAsync(user);
-        if (!user.TwoFactorEnabled)
+        var reset = await userManager.ResetAccessFailedCountAsync(user);
+        if (!reset.Succeeded)
         {
-            // Contas criadas antes do código por e-mail passam a exigi-lo a partir daqui.
-            await userManager.SetTwoFactorEnabledAsync(user, true);
+            // O e-mail já está confirmado. Não zerar a contagem só deixa a conta mais restritiva.
+            logger.LogWarning("Contagem de tentativas do usuário {UserId} não foi zerada após a confirmação: {Errors}.",
+                user.Id, ErrorCodes(reset));
         }
 
         logger.LogInformation("E-mail do usuário {UserId} confirmado.", user.Id);
@@ -221,18 +232,15 @@ internal sealed class IdentityAuthService(
     /// <summary>
     /// Troca o SecurityStamp antes de sair: todos os cookies já emitidos para este usuário
     /// (outras abas, outros dispositivos, um cookie copiado, dispositivos confiáveis) deixam de valer.
+    /// A sessão atual é encerrada mesmo se a troca falhar; o resultado diz o que de fato aconteceu.
     /// </summary>
-    public async Task LogoutAsync()
+    public async Task<LogoutResult> LogoutAsync()
     {
-        var user = await userManager.GetUserAsync(signInManager.Context.User);
-        if (user is not null)
-        {
-            await userManager.UpdateSecurityStampAsync(user);
-            logger.LogInformation("Usuário {UserId} saiu; todas as sessões foram revogadas.", user.Id);
-        }
+        var result = await RevokeAllSessionsAsync();
 
         await signInManager.ForgetTwoFactorClientAsync();
         await signInManager.SignOutAsync();
+        return result;
     }
 
     public async Task<UserProfile?> GetProfileAsync(Guid userId, CancellationToken cancellationToken = default)
@@ -255,16 +263,74 @@ internal sealed class IdentityAuthService(
 
         if (!await userManager.CheckPasswordAsync(user, password))
         {
-            await userManager.AccessFailedAsync(user);
+            await RegisterFailedAttemptAsync(user);
             logger.LogInformation("Login recusado: senha inválida para o usuário {UserId} (e-mail não confirmado).", user.Id);
             return LoginResult.Failed;
         }
 
-        await userManager.ResetAccessFailedCountAsync(user);
+        var reset = await userManager.ResetAccessFailedCountAsync(user);
+        if (!reset.Succeeded)
+        {
+            // Mesma regra do SignInManager: sem zerar a contagem (ex.: bloqueio gravado em paralelo), não segue.
+            logger.LogWarning("Login recusado: contagem de tentativas do usuário {UserId} não foi zerada: {Errors}.",
+                user.Id, ErrorCodes(reset));
+            return LoginResult.Failed;
+        }
+
         await SendConfirmationCodeAsync(user, cancellationToken);
         logger.LogInformation("Login recusado: e-mail do usuário {UserId} não confirmado; novo código enviado.", user.Id);
         return LoginResult.EmailNotConfirmed;
     }
+
+    private async Task<LogoutResult> RevokeAllSessionsAsync()
+    {
+        var user = await userManager.GetUserAsync(signInManager.Context.User);
+        if (user is null)
+        {
+            // O cookie é conferido com o banco a cada requisição: sem usuário, nenhuma sessão dele vale.
+            logger.LogInformation("Logout sem usuário correspondente no banco; não há sessões a revogar.");
+            return LogoutResult.AllSessionsRevoked;
+        }
+
+        IdentityResult result;
+        try
+        {
+            result = await userManager.UpdateSecurityStampAsync(user);
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            // Capturada aqui (e não no handler global) para a resposta ainda apagar os cookies desta sessão:
+            // o handler global limpa os headers, inclusive os Set-Cookie do logout.
+            logger.LogError("Logout do usuário {UserId}: falha ao trocar o SecurityStamp ({ErrorType}); só a sessão atual foi encerrada.",
+                user.Id, ex.GetType().Name);
+            return LogoutResult.CurrentSessionOnly;
+        }
+
+        if (!result.Succeeded)
+        {
+            logger.LogError("Logout do usuário {UserId}: SecurityStamp não foi trocado ({Errors}); só a sessão atual foi encerrada.",
+                user.Id, ErrorCodes(result));
+            return LogoutResult.CurrentSessionOnly;
+        }
+
+        logger.LogInformation("Usuário {UserId} saiu; todas as sessões foram revogadas.", user.Id);
+        return LogoutResult.AllSessionsRevoked;
+    }
+
+    /// <summary>
+    /// Conta uma tentativa errada (atômica, ver <see cref="AppUserManager.AccessFailedAsync"/>). A resposta ao cliente
+    /// já é de falha; se a contagem não for gravada, o problema fica registrado no log.
+    /// </summary>
+    private async Task RegisterFailedAttemptAsync(AppUser user)
+    {
+        var result = await userManager.AccessFailedAsync(user);
+        if (!result.Succeeded)
+        {
+            logger.LogError("Tentativa inválida do usuário {UserId} não foi contabilizada: {Errors}.", user.Id, ErrorCodes(result));
+        }
+    }
+
+    private static string ErrorCodes(IdentityResult result) => string.Join(",", result.Errors.Select(e => e.Code));
 
     private async Task SendConfirmationCodeAsync(AppUser user, CancellationToken cancellationToken)
     {

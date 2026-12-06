@@ -47,3 +47,16 @@ public sealed record ResendConfirmationRequest(string Email);
 
 /// <summary>Segunda etapa do login: código de 6 dígitos e se este dispositivo passa a ser confiável por 30 dias.</summary>
 public sealed record VerifyLoginRequest(string Code, bool RememberDevice);
+
+/// <summary>Resultado do logout. A sessão atual é encerrada nos dois casos.</summary>
+public enum LogoutResult
+{
+    /// <summary>SecurityStamp trocado: todas as sessões e dispositivos confiáveis do usuário deixaram de valer.</summary>
+    AllSessionsRevoked,
+
+    /// <summary>
+    /// Só a sessão atual foi encerrada: a troca do SecurityStamp falhou, e sessões em outros dispositivos
+    /// podem continuar ativas.
+    /// </summary>
+    CurrentSessionOnly,
+}

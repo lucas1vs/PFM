@@ -45,6 +45,8 @@ public static class DependencyInjection
         services.AddIdentityCore<AppUser>(ConfigureIdentity)
             .AddRoles<IdentityRole<Guid>>()
             .AddEntityFrameworkStores<AppDbContext>()
+            // Contagem de tentativas atômica e troca do SecurityStamp resistente a concorrência (ver AppUserManager).
+            .AddUserManager<AppUserManager>()
             .AddSignInManager()
             // Códigos de 6 dígitos por e-mail (TOTP do Identity), usados na confirmação e no login.
             .AddTokenProvider<EmailTokenProvider<AppUser>>(TokenOptions.DefaultEmailProvider);

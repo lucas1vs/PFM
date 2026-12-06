@@ -47,7 +47,7 @@ Cookie de sessão com ASP.NET Core Identity, pensado para o front web no mesmo d
 | `POST /api/v1/auth/login` | anônimo + CSRF | senha certa: `202` e código por e-mail (ou `204` em dispositivo confiável); e-mail não confirmado com senha certa: `403`; falha: `401 "E-mail ou senha inválidos."` |
 | `POST /api/v1/auth/login/verify` | anônimo + CSRF | `{ code, rememberDevice }` → `204` e cookie `__Host-pfm`; falha: `401` |
 | `POST /api/v1/auth/login/resend` | anônimo + CSRF | `202`; sem login pendente: `401` |
-| `POST /api/v1/auth/logout` | logado + CSRF | `204` |
+| `POST /api/v1/auth/logout` | logado + CSRF | `204`; se não conseguir revogar as outras sessões: `500` (a atual é encerrada mesmo assim) |
 | `GET /api/v1/auth/me` | logado | `200 { id, email, name }` |
 
 - **Fechado por padrão:** toda rota exige login, exceto as marcadas como anônimas (acima) e a documentação em Development. Sem login → `401`; sem permissão → `403`; nunca redireciona.
@@ -58,8 +58,8 @@ Cookie de sessão com ASP.NET Core Identity, pensado para o front web no mesmo d
   - `__Host-pfm-device`: "confiar neste dispositivo" (`rememberDevice: true`), 30 dias sem pedir código.
 - **CSRF:** todo `POST/PUT/PATCH/DELETE` exige o header `X-CSRF-TOKEN`. O token é ligado ao usuário, então o front deve chamar `GET /csrf` **ao abrir, depois do login (verify) e depois do logout**. Sem token válido → `400`.
 - **Senha:** 8 a 128 caracteres, com maiúscula, minúscula, número e caractere especial.
-- **Logout revoga todas as sessões:** troca o `SecurityStamp` do usuário, e os cookies são conferidos com o banco a cada requisição (`Authentication:SecurityStampValidationIntervalSeconds`, padrão `0`). Outras abas, outros dispositivos, cookies copiados e dispositivos confiáveis deixam de valer.
-- **Bloqueio:** 5 tentativas erradas (senha ou código) bloqueiam a conta por 15 minutos (a resposta continua genérica).
+- **Logout revoga todas as sessões:** troca o `SecurityStamp` do usuário, e os cookies são conferidos com o banco a cada requisição (`Authentication:SecurityStampValidationIntervalSeconds`, padrão `0`). Outras abas, outros dispositivos, cookies copiados e dispositivos confiáveis deixam de valer. Se a troca falhar, a sessão atual é encerrada mesmo assim e a resposta é `500` ("Não foi possível encerrar as outras sessões."), nunca um `204` enganoso.
+- **Bloqueio:** 5 tentativas erradas (senha ou código) bloqueiam a conta por 15 minutos (a resposta continua genérica). A contagem é um único `UPDATE` atômico no banco (`AppUserManager`): tentativas em paralelo não se perdem.
 - **Limite de requisições por IP** (seção `RateLimiting` do `appsettings.json`): login 5/minuto, cadastro 3/10 minutos, conferência de código 5/minuto, reenvio de código 3/10 minutos → `429`.
 - **Respostas genéricas:** o cliente nunca descobre se um e-mail existe. Cadastro com e-mail já confirmado responde igual e avisa o dono por e-mail. O motivo real vai para o log, que nunca registra senha, código nem e-mail (só o Id do usuário ou um hash do e-mail).
 - **E-mail:** SMTP com MailKit (seção `Email`). Em desenvolvimento vai para o Mailpit; em produção, usuário e senha do SMTP ficam em User Secrets ou variáveis de ambiente.

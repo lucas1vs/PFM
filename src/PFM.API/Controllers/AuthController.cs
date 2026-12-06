@@ -32,6 +32,10 @@ public sealed class AuthController(IAuthService authService) : ControllerBase
     public const string EmailNotConfirmedMessage = "Confirme seu e-mail para entrar. Enviamos um novo código.";
     public const string ConfirmationResentMessage =
         "Se houver uma conta aguardando confirmação com este e-mail, enviamos um novo código.";
+    public const string SessionsNotRevokedTitle = "Não foi possível encerrar as outras sessões.";
+    public const string SessionsNotRevokedMessage =
+        "Você saiu deste dispositivo, mas sessões em outros dispositivos podem continuar ativas. " +
+        "Entre novamente e saia outra vez para tentar de novo.";
 
     [AllowAnonymous]
     [HttpPost("register")]
@@ -172,13 +176,18 @@ public sealed class AuthController(IAuthService authService) : ControllerBase
     private ObjectResult InvalidCredentials() =>
         Problem(title: InvalidCredentialsMessage, detail: InvalidCredentialsMessage, statusCode: StatusCodes.Status401Unauthorized);
 
+    /// <summary>
+    /// 204: sessão atual encerrada e todas as outras revogadas. 500: a sessão atual foi encerrada (cookies apagados
+    /// nesta resposta), mas não foi possível revogar as demais.
+    /// </summary>
     [HttpPost("logout")]
     [ProducesResponseType(StatusCodes.Status204NoContent)]
-    public async Task<IActionResult> Logout()
-    {
-        await authService.LogoutAsync();
-        return NoContent();
-    }
+    [ProducesResponseType<ProblemDetails>(StatusCodes.Status500InternalServerError)]
+    public async Task<IActionResult> Logout() =>
+        await authService.LogoutAsync() == LogoutResult.AllSessionsRevoked
+            ? NoContent()
+            : Problem(title: SessionsNotRevokedTitle, detail: SessionsNotRevokedMessage,
+                statusCode: StatusCodes.Status500InternalServerError);
 
     [HttpGet("me")]
     [ProducesResponseType<UserProfile>(StatusCodes.Status200OK)]
