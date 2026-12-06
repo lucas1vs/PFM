@@ -14,6 +14,7 @@ using PFM.Infrastructure.Persistence;
 
 namespace PFM.Tests.Api;
 
+[Collection(ApiHostCollection.Name)]
 public sealed class ApiPipelineTests(PfmApiFactory factory) : IClassFixture<PfmApiFactory>
 {
     private const string SecretExceptionMessage = "detalhe-interno-que-nao-pode-vazar";

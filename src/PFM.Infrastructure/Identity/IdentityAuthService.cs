@@ -1,5 +1,3 @@
-using System.Security.Cryptography;
-using System.Text;
 using Microsoft.AspNetCore.Identity;
 using Microsoft.Extensions.Logging;
 using PFM.Application.Auth;
@@ -21,6 +19,8 @@ internal sealed class IdentityAuthService(
     AppUserManager userManager,
     SignInManager<AppUser> signInManager,
     IEmailSender emailSender,
+    EmailHasher emailHasher,
+    CodeResendLimiter resendLimiter,
     ILogger<IdentityAuthService> logger) : IAuthService
 {
     private static readonly string CodeProvider = TokenOptions.DefaultEmailProvider;
@@ -56,7 +56,7 @@ internal sealed class IdentityAuthService(
             // Mesmo resultado do sucesso, para não revelar que o e-mail já existe. Também manda um e-mail
             // (como no cadastro novo), para o tempo de resposta não denunciar a diferença.
             var existing = await userManager.FindByEmailAsync(email);
-            logger.LogInformation("Cadastro com e-mail já existente (hash {EmailHash}).", HashEmail(email));
+            logger.LogInformation("Cadastro com e-mail já existente (hash {EmailHash}).", emailHasher.Hash(email));
             if (existing is not null)
             {
                 if (existing.EmailConfirmed)
@@ -87,7 +87,7 @@ internal sealed class IdentityAuthService(
         var user = await userManager.FindByEmailAsync(email);
         if (user is null)
         {
-            logger.LogInformation("Confirmação recusada: e-mail não cadastrado (hash {EmailHash}).", HashEmail(email));
+            logger.LogInformation("Confirmação recusada: e-mail não cadastrado (hash {EmailHash}).", emailHasher.Hash(email));
             return false;
         }
 
@@ -134,11 +134,18 @@ internal sealed class IdentityAuthService(
         var user = await userManager.FindByEmailAsync(email);
         if (user is null || user.EmailConfirmed || await userManager.IsLockedOutAsync(user))
         {
-            logger.LogInformation("Reenvio de confirmação ignorado (hash {EmailHash}).", HashEmail(email));
+            logger.LogInformation("Reenvio de confirmação ignorado (hash {EmailHash}).", emailHasher.Hash(email));
             return;
         }
 
-        await SendConfirmationCodeAsync(user, cancellationToken);
+        if (!resendLimiter.TryAcquireResend(user.Id, AuthEmails.ConfirmationPurpose))
+        {
+            // A resposta continua neutra (202); o código enviado antes continua valendo.
+            logger.LogInformation("Reenvio de confirmação limitado para o usuário {UserId}.", user.Id);
+            return;
+        }
+
+        await SendConfirmationCodeAsync(user, cancellationToken, alreadyCounted: true);
     }
 
     public async Task<LoginResult> LoginAsync(LoginRequest request, CancellationToken cancellationToken = default)
@@ -150,7 +157,7 @@ internal sealed class IdentityAuthService(
         {
             // Gasta um tempo semelhante ao de verificar uma senha, para não revelar pelo tempo de resposta.
             userManager.PasswordHasher.HashPassword(new AppUser(), request.Password);
-            logger.LogInformation("Login recusado: e-mail não cadastrado (hash {EmailHash}).", HashEmail(email));
+            logger.LogInformation("Login recusado: e-mail não cadastrado (hash {EmailHash}).", emailHasher.Hash(email));
             return LoginResult.Failed;
         }
 
@@ -225,7 +232,14 @@ internal sealed class IdentityAuthService(
             return false;
         }
 
-        await SendLoginCodeAsync(user, cancellationToken);
+        if (!resendLimiter.TryAcquireResend(user.Id, AuthEmails.LoginCodePurpose))
+        {
+            // Resposta igual à de sucesso: o código enviado antes continua valendo.
+            logger.LogInformation("Reenvio de código de acesso limitado para o usuário {UserId}.", user.Id);
+            return true;
+        }
+
+        await SendLoginCodeAsync(user, cancellationToken, alreadyCounted: true);
         return true;
     }
 
@@ -332,14 +346,25 @@ internal sealed class IdentityAuthService(
 
     private static string ErrorCodes(IdentityResult result) => string.Join(",", result.Errors.Select(e => e.Code));
 
-    private async Task SendConfirmationCodeAsync(AppUser user, CancellationToken cancellationToken)
+    /// <summary>Gera e envia o código. Todo envio conta para o limite de reenvio (<see cref="CodeResendLimiter"/>).</summary>
+    private async Task SendConfirmationCodeAsync(AppUser user, CancellationToken cancellationToken, bool alreadyCounted = false)
     {
+        if (!alreadyCounted)
+        {
+            resendLimiter.RecordSend(user.Id, AuthEmails.ConfirmationPurpose);
+        }
+
         var code = await userManager.GenerateEmailConfirmationTokenAsync(user);
         await TrySendAsync(AuthEmails.Confirmation(user.Email!, user.DisplayName, code), user.Id, cancellationToken);
     }
 
-    private async Task SendLoginCodeAsync(AppUser user, CancellationToken cancellationToken)
+    private async Task SendLoginCodeAsync(AppUser user, CancellationToken cancellationToken, bool alreadyCounted = false)
     {
+        if (!alreadyCounted)
+        {
+            resendLimiter.RecordSend(user.Id, AuthEmails.LoginCodePurpose);
+        }
+
         var code = await userManager.GenerateTwoFactorTokenAsync(user, CodeProvider);
         await TrySendAsync(AuthEmails.LoginCode(user.Email!, user.DisplayName, code), user.Id, cancellationToken);
     }
@@ -359,12 +384,5 @@ internal sealed class IdentityAuthService(
             logger.LogError("Falha ao enviar o e-mail '{Purpose}' ao usuário {UserId}: {ErrorType}.",
                 message.Purpose, userId, ex.GetType().Name);
         }
-    }
-
-    /// <summary>Hash curto do e-mail normalizado, só para correlacionar eventos no log.</summary>
-    private static string HashEmail(string email)
-    {
-        var bytes = SHA256.HashData(Encoding.UTF8.GetBytes(email.ToUpperInvariant()));
-        return Convert.ToHexString(bytes, 0, 8);
     }
 }

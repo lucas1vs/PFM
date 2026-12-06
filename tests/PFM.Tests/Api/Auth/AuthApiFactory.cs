@@ -26,7 +26,8 @@ internal sealed class AuthApiFactory(
     int registerPermitLimit = 1_000,
     Action<IServiceCollection>? configureServices = null,
     int verifyPermitLimit = 1_000,
-    int resendPermitLimit = 1_000) : WebApplicationFactory<Program>
+    int resendPermitLimit = 1_000,
+    IReadOnlyDictionary<string, string?>? settings = null) : WebApplicationFactory<Program>
 {
     public static readonly Uri HttpsBaseAddress = new("https://localhost");
 
@@ -46,6 +47,16 @@ internal sealed class AuthApiFactory(
         builder.UseSetting("RateLimiting:Verify:WindowSeconds", "60");
         builder.UseSetting("RateLimiting:Resend:PermitLimit", resendPermitLimit.ToString());
         builder.UseSetting("RateLimiting:Resend:WindowSeconds", "600");
+        PfmApiFactory.ApplyRequiredTestSettings(builder);
+
+        // Sem piso de tempo e sem limite por usuário no reenvio, a menos que o teste peça (ver settings).
+        builder.UseSetting("Authentication:ResendConfirmationMinimumMilliseconds", "0");
+        builder.UseSetting("Authentication:CodeResend:MinIntervalSeconds", "0");
+        builder.UseSetting("Authentication:CodeResend:MaxPerHour", "1000");
+        foreach (var (key, value) in settings ?? new Dictionary<string, string?>())
+        {
+            builder.UseSetting(key, value);
+        }
 
         builder.ConfigureTestServices(services =>
         {
@@ -156,10 +167,17 @@ internal sealed partial class CapturingEmailSender : IEmailSender
 
     public IReadOnlyList<EmailMessage> Messages => _messages.ToList();
 
-    public Task SendAsync(EmailMessage message, CancellationToken cancellationToken = default)
+    /// <summary>Atraso simulado de cada envio (como um SMTP real). Padrão: nenhum.</summary>
+    public TimeSpan SendDelay { get; set; }
+
+    public async Task SendAsync(EmailMessage message, CancellationToken cancellationToken = default)
     {
+        if (SendDelay > TimeSpan.Zero)
+        {
+            await Task.Delay(SendDelay, cancellationToken);
+        }
+
         _messages.Enqueue(message);
-        return Task.CompletedTask;
     }
 
     public IReadOnlyList<EmailMessage> For(string email, string? purpose = null) => _messages

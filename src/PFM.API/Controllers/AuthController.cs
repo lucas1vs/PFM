@@ -4,6 +4,7 @@ using Microsoft.AspNetCore.Antiforgery;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.AspNetCore.RateLimiting;
+using Microsoft.Extensions.Options;
 using PFM.API.Auth;
 using PFM.Application.Auth;
 using PFM.Application.Common;
@@ -161,6 +162,8 @@ public sealed class AuthController(IAuthService authService) : ControllerBase
     public async Task<IActionResult> ResendConfirmation(
         ResendConfirmationRequest request,
         [FromServices] IValidator<ResendConfirmationRequest> validator,
+        [FromServices] IOptions<ResendTimingOptions> timing,
+        [FromServices] TimeProvider timeProvider,
         CancellationToken cancellationToken)
     {
         var validation = await validator.ValidateAsync(request, cancellationToken);
@@ -169,7 +172,18 @@ public sealed class AuthController(IAuthService authService) : ControllerBase
             return ValidationFailed(validation);
         }
 
+        // Piso de tempo igual para e-mail inexistente, conta já confirmada, reenvio limitado e conta pendente
+        // (que espera o SMTP): o tempo de resposta não pode revelar quais e-mails têm conta.
+        var started = timeProvider.GetTimestamp();
         await authService.ResendConfirmationAsync(request, cancellationToken);
+
+        var remaining = TimeSpan.FromMilliseconds(timing.Value.ResendConfirmationMinimumMilliseconds)
+            - timeProvider.GetElapsedTime(started);
+        if (remaining > TimeSpan.Zero)
+        {
+            await Task.Delay(remaining, timeProvider, cancellationToken);
+        }
+
         return Accepted(new MessageResponse(ConfirmationResentMessage));
     }
 

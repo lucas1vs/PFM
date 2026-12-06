@@ -61,8 +61,11 @@ Cookie de sessão com ASP.NET Core Identity, pensado para o front web no mesmo d
 - **Logout revoga todas as sessões:** troca o `SecurityStamp` do usuário, e os cookies são conferidos com o banco a cada requisição (`Authentication:SecurityStampValidationIntervalSeconds`, padrão `0`). Outras abas, outros dispositivos, cookies copiados e dispositivos confiáveis deixam de valer. Se a troca falhar, a sessão atual é encerrada mesmo assim e a resposta é `500` ("Não foi possível encerrar as outras sessões."), nunca um `204` enganoso.
 - **Bloqueio:** 5 tentativas erradas (senha ou código) bloqueiam a conta por 15 minutos (a resposta continua genérica). A contagem é um único `UPDATE` atômico no banco (`AppUserManager`): tentativas em paralelo não se perdem.
 - **Limite de requisições por IP** (seção `RateLimiting` do `appsettings.json`): login 5/minuto, cadastro 3/10 minutos, conferência de código 5/minuto, reenvio de código 3/10 minutos → `429`.
+- **Limite de reenvio por usuário** (`Authentication:CodeResend`, em memória): no mínimo 60 s entre envios e no máximo 5 por hora, separado para o código de confirmação e o de login. Acima do limite a resposta é a mesma (`202`) e nenhum e-mail sai; o código anterior continua valendo.
+- **Tempo mínimo no reenvio de confirmação** (`Authentication:ResendConfirmationMinimumMilliseconds`, padrão 3000): `confirm-email/resend` demora o mesmo para e-mail inexistente e para conta pendente, para o tempo de resposta não revelar contas.
 - **Respostas genéricas:** o cliente nunca descobre se um e-mail existe. Cadastro com e-mail já confirmado responde igual e avisa o dono por e-mail. O motivo real vai para o log, que nunca registra senha, código nem e-mail (só o Id do usuário ou um hash do e-mail).
-- **E-mail:** SMTP com MailKit (seção `Email`). Em desenvolvimento vai para o Mailpit; em produção, usuário e senha do SMTP ficam em User Secrets ou variáveis de ambiente.
+- **Hash do e-mail nos logs:** HMAC-SHA256 com a chave secreta `Logging:EmailHashKey` (mínimo 32 caracteres; User Secrets em desenvolvimento, variável `Logging__EmailHashKey` em produção). Sem a chave a API não sobe; e quem não tem a chave não consegue reverter o hash testando e-mails conhecidos.
+- **E-mail:** SMTP com MailKit (seção `Email`), validado na inicialização: `From` e `Smtp:Host` obrigatórios, porta 1–65535, `Smtp:TimeoutSeconds` (padrão 15) e `Security: None` (sem TLS) só em Development. Em desenvolvimento vai para o Mailpit; em produção, usuário e senha do SMTP ficam em User Secrets ou variáveis de ambiente.
 
 ### Testando no Swagger (Development)
 
@@ -95,6 +98,8 @@ Pré-requisitos: .NET 11 SDK, Docker Desktop.
 2. Suba o SQL Server e o Mailpit (e-mails de desenvolvimento, em http://127.0.0.1:8025): `docker compose up -d`
 3. Configure a connection string nos User Secrets da API (nunca no `appsettings`):
    `dotnet user-secrets set "ConnectionStrings:DefaultConnection" "Server=127.0.0.1,1433;Database=PFM;User Id=sa;Password=<senha do .env>;TrustServerCertificate=True;Encrypt=True" --project src/PFM.API`
+   e uma chave aleatória para o hash dos e-mails nos logs (PowerShell):
+   `dotnet user-secrets set "Logging:EmailHashKey" ([Convert]::ToBase64String([Security.Cryptography.RandomNumberGenerator]::GetBytes(48))) --project src/PFM.API`
 4. Restaure as ferramentas e aplique as migrations:
    `dotnet tool restore`
    `dotnet ef database update --project src/PFM.Infrastructure --startup-project src/PFM.API`

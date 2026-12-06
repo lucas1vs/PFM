@@ -13,9 +13,39 @@ public sealed class PfmApiFactory : WebApplicationFactory<Program>
     public const string FakeConnectionString =
         "Server=localhost,1;Database=PFM_Tests_Fake;User Id=fake;Password=fake;TrustServerCertificate=True";
 
+    /// <summary>Chave fictícia do hash de e-mails nos logs (só para testes).</summary>
+    public const string TestEmailHashKey = "chave-de-teste-do-hash-de-email-0123456789";
+
     protected override void ConfigureWebHost(IWebHostBuilder builder)
     {
         builder.UseEnvironment("Development");
         builder.UseSetting("ConnectionStrings:DefaultConnection", FakeConnectionString);
+        ApplyRequiredTestSettings(builder);
     }
+
+    /// <summary>
+    /// Configuração obrigatória (validada na inicialização) com valores de teste, para os testes não dependerem
+    /// dos User Secrets da máquina e funcionarem também em ambiente Production.
+    /// </summary>
+    internal static void ApplyRequiredTestSettings(IWebHostBuilder builder)
+    {
+        builder.UseSetting("Logging:EmailHashKey", TestEmailHashKey);
+        builder.UseSetting("Email:From", "PFM <no-reply@pfm.local>");
+        builder.UseSetting("Email:Smtp:Host", "127.0.0.1");
+        builder.UseSetting("Email:Smtp:Port", "1025");
+        builder.UseSetting("Email:Smtp:Security", "StartTls");
+        builder.UseSetting("Email:Smtp:Username", "");
+        builder.UseSetting("Email:Smtp:Password", "");
+    }
+}
+
+/// <summary>
+/// Testes que sobem a API (Program) fora da coleção do SQL Server. O Program usa o logger estático do Serilog
+/// (bootstrap + CloseAndFlush ao encerrar), que não suporta dois hosts subindo/encerrando ao mesmo tempo;
+/// por isso esta coleção roda sozinha, sem paralelismo com as demais.
+/// </summary>
+[CollectionDefinition(Name, DisableParallelization = true)]
+public sealed class ApiHostCollection
+{
+    public const string Name = "API em memória (sem paralelismo)";
 }

@@ -63,6 +63,37 @@ public sealed class SmtpEmailSenderTests : IAsyncLifetime
     }
 
     [Fact]
+    public async Task ServidorQueNaoResponde_FalhaPorTimeoutEmVezDeTravar()
+    {
+        // Aceita a conexão TCP e nunca manda a saudação SMTP (servidor travado ou lento).
+        using var silent = new System.Net.Sockets.TcpListener(System.Net.IPAddress.Loopback, 0);
+        silent.Start();
+        var port = ((System.Net.IPEndPoint)silent.LocalEndpoint).Port;
+        var accept = silent.AcceptTcpClientAsync();
+
+        var sender = new SmtpEmailSender(Options.Create(new EmailOptions
+        {
+            From = "PFM <no-reply@pfm.local>",
+            Smtp = new EmailOptions.SmtpSettings
+            {
+                Host = "127.0.0.1",
+                Port = port,
+                Security = SecureSocketOptions.None,
+                TimeoutSeconds = 1,
+            },
+        }), NullLogger<SmtpEmailSender>.Instance);
+
+        var stopwatch = System.Diagnostics.Stopwatch.StartNew();
+        var ex = await Assert.ThrowsAnyAsync<Exception>(() =>
+            sender.SendAsync(AuthEmails.LoginCode("maria@example.com", "Maria", "123456")));
+        stopwatch.Stop();
+
+        Assert.IsType<TimeoutException>(ex, exactMatch: false);
+        Assert.InRange(stopwatch.Elapsed, TimeSpan.FromSeconds(0.5), TimeSpan.FromSeconds(10));
+        (await accept).Dispose();
+    }
+
+    [Fact]
     public async Task SemConfiguracao_FalhaComMensagemClara()
     {
         var sender = new SmtpEmailSender(Options.Create(new EmailOptions()), NullLogger<SmtpEmailSender>.Instance);

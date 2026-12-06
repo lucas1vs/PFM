@@ -89,6 +89,12 @@ internal static class AuthenticationSetup
 
         services.AddRateLimiting(configuration);
 
+        services.AddOptions<ResendTimingOptions>()
+            .Bind(configuration.GetSection(ResendTimingOptions.SectionName))
+            .Validate(options => options.ResendConfirmationMinimumMilliseconds >= 0,
+                $"'{ResendTimingOptions.SectionName}:ResendConfirmationMinimumMilliseconds' não pode ser negativo.")
+            .ValidateOnStart();
+
         return services;
     }
 
@@ -167,6 +173,18 @@ internal static class AuthenticationSetup
             },
         });
     }
+}
+
+/// <summary>
+/// Tempo mínimo de resposta de POST /confirm-email/resend ("Authentication:ResendConfirmationMinimumMilliseconds").
+/// E-mail inexistente responde na hora e conta pendente espera o envio do e-mail: sem um piso igual para os dois,
+/// o tempo de resposta revelaria quais e-mails têm conta. Deve ficar acima do tempo normal de envio do SMTP.
+/// </summary>
+public sealed class ResendTimingOptions
+{
+    public const string SectionName = "Authentication";
+
+    public int ResendConfirmationMinimumMilliseconds { get; set; } = 3000;
 }
 
 /// <summary>Limites da seção "RateLimiting" do appsettings.</summary>

@@ -3,6 +3,7 @@ using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
+using Microsoft.Extensions.Options;
 using PFM.Application.Auth;
 using PFM.Application.Common;
 using PFM.Application.Common.Email;
@@ -53,7 +54,26 @@ public static class DependencyInjection
 
         services.AddScoped<IAuthService, IdentityAuthService>();
 
-        services.AddOptions<EmailOptions>().Bind(configuration.GetSection(EmailOptions.SectionName));
+        // Hash dos e-mails nos logs com chave secreta (HMAC). Sem a chave, a aplicação não sobe.
+        services.AddOptions<EmailHashOptions>()
+            .Bind(configuration.GetSection(EmailHashOptions.SectionName))
+            .Validate(options => options.EmailHashKey is { Length: >= EmailHashOptions.MinimumKeyLength },
+                $"Defina '{EmailHashOptions.SectionName}:EmailHashKey' com pelo menos {EmailHashOptions.MinimumKeyLength} caracteres " +
+                "(User Secrets em desenvolvimento; variável de ambiente Logging__EmailHashKey em produção).")
+            .ValidateOnStart();
+        services.AddSingleton<EmailHasher>();
+
+        // Limite por usuário no reenvio de códigos (em memória).
+        services.AddMemoryCache();
+        services.AddOptions<CodeResendOptions>()
+            .Bind(configuration.GetSection(CodeResendOptions.SectionName))
+            .Validate(options => options.MinIntervalSeconds >= 0 && options.MaxPerHour >= 1,
+                $"Configuração '{CodeResendOptions.SectionName}' inválida: MinIntervalSeconds >= 0 e MaxPerHour >= 1.")
+            .ValidateOnStart();
+        services.AddSingleton<CodeResendLimiter>();
+
+        services.AddOptions<EmailOptions>().Bind(configuration.GetSection(EmailOptions.SectionName)).ValidateOnStart();
+        services.AddSingleton<IValidateOptions<EmailOptions>, EmailOptionsValidator>();
         services.AddScoped<IEmailSender, SmtpEmailSender>();
 
         return services;
