@@ -3,6 +3,7 @@ using Microsoft.AspNetCore.Identity;
 using Microsoft.AspNetCore.Identity.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore;
 using PFM.Application.Common;
+using PFM.Application.Common.Persistence;
 using PFM.Domain.Accounts;
 using PFM.Domain.Categories;
 using PFM.Domain.Common;
@@ -23,7 +24,7 @@ namespace PFM.Infrastructure.Persistence;
 /// </list>
 /// </summary>
 public sealed class AppDbContext(DbContextOptions<AppDbContext> options, ICurrentUser currentUser)
-    : IdentityDbContext<AppUser, IdentityRole<Guid>, Guid>(options)
+    : IdentityDbContext<AppUser, IdentityRole<Guid>, Guid>(options), IAppDbContext
 {
     /// <summary>Nome do filtro global de isolamento por usuário.</summary>
     public const string UserIsolationFilter = "UserIsolation";

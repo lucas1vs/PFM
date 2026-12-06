@@ -16,7 +16,7 @@ partial class AppDbContextModelSnapshot : ModelSnapshot
     // If you encounter a merge conflict in the line below, it means you need to
     // discard one of the migration branches and recreate its migrations on top of
     // the other branch. See https://aka.ms/efcore-docs-migrations-conflicts for more info.
-    public override string LastMigrationId => "20261206020949_AddUserDisplayName";
+    public override string LastMigrationId => "20261206030245_SeedGlobalCategories";
 
     protected override void BuildModel(ModelBuilder modelBuilder)
     {
@@ -229,6 +229,64 @@ partial class AppDbContextModelSnapshot : ModelSnapshot
                     .IsUnique();
 
                 b.ToTable("Categories");
+
+                b.HasData(
+                    new
+                    {
+                        Id = new Guid("bb6d3222-97ba-400a-928c-acbe621c3882"),
+                        CreatedAt = new DateTimeOffset(new DateTime(2026, 12, 6, 0, 0, 0, 0, DateTimeKind.Unspecified), new TimeSpan(0, 0, 0, 0, 0)),
+                        Kind = "Expense",
+                        Name = "Alimentação"
+                    },
+                    new
+                    {
+                        Id = new Guid("d0db2c42-7d48-4856-8134-1cdddd098fee"),
+                        CreatedAt = new DateTimeOffset(new DateTime(2026, 12, 6, 0, 0, 0, 0, DateTimeKind.Unspecified), new TimeSpan(0, 0, 0, 0, 0)),
+                        Kind = "Expense",
+                        Name = "Moradia"
+                    },
+                    new
+                    {
+                        Id = new Guid("ef2b3eb7-0f77-40e5-832d-c222632d200b"),
+                        CreatedAt = new DateTimeOffset(new DateTime(2026, 12, 6, 0, 0, 0, 0, DateTimeKind.Unspecified), new TimeSpan(0, 0, 0, 0, 0)),
+                        Kind = "Expense",
+                        Name = "Transporte"
+                    },
+                    new
+                    {
+                        Id = new Guid("7f0650e0-706e-46b2-8629-5d18866f7ad1"),
+                        CreatedAt = new DateTimeOffset(new DateTime(2026, 12, 6, 0, 0, 0, 0, DateTimeKind.Unspecified), new TimeSpan(0, 0, 0, 0, 0)),
+                        Kind = "Expense",
+                        Name = "Saúde"
+                    },
+                    new
+                    {
+                        Id = new Guid("94ebae1f-687d-40c0-bf01-275786923448"),
+                        CreatedAt = new DateTimeOffset(new DateTime(2026, 12, 6, 0, 0, 0, 0, DateTimeKind.Unspecified), new TimeSpan(0, 0, 0, 0, 0)),
+                        Kind = "Expense",
+                        Name = "Lazer"
+                    },
+                    new
+                    {
+                        Id = new Guid("f0b08fb1-b3ba-4065-b532-befb0c2ccfb4"),
+                        CreatedAt = new DateTimeOffset(new DateTime(2026, 12, 6, 0, 0, 0, 0, DateTimeKind.Unspecified), new TimeSpan(0, 0, 0, 0, 0)),
+                        Kind = "Expense",
+                        Name = "Educação"
+                    },
+                    new
+                    {
+                        Id = new Guid("73438c82-767f-4c0f-aabe-70de8ef95fd8"),
+                        CreatedAt = new DateTimeOffset(new DateTime(2026, 12, 6, 0, 0, 0, 0, DateTimeKind.Unspecified), new TimeSpan(0, 0, 0, 0, 0)),
+                        Kind = "Income",
+                        Name = "Salário"
+                    },
+                    new
+                    {
+                        Id = new Guid("c0edcc2a-0998-4762-a243-4fb14b6eb08e"),
+                        CreatedAt = new DateTimeOffset(new DateTime(2026, 12, 6, 0, 0, 0, 0, DateTimeKind.Unspecified), new TimeSpan(0, 0, 0, 0, 0)),
+                        Kind = "Income",
+                        Name = "Renda extra"
+                    });
             });
 
         modelBuilder.Entity("PFM.Infrastructure.Identity.AppUser", b =>

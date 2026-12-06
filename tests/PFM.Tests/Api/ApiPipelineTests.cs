@@ -8,6 +8,7 @@ using Microsoft.AspNetCore.TestHost;
 using Microsoft.Extensions.DependencyInjection;
 using PFM.API.Controllers;
 using PFM.Application.Auth;
+using PFM.Application.Common.Persistence;
 using PFM.Infrastructure.Identity;
 using PFM.Infrastructure.Persistence;
 
@@ -25,6 +26,29 @@ public sealed class ApiPipelineTests(PfmApiFactory factory) : IClassFixture<PfmA
         using var response = await client.GetAsync("/openapi/v1.json");
 
         Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+    }
+
+    [Fact]
+    public async Task OpenApiDocument_DeclaraOHeaderCsrfNasOperacoesQueAlteramEstado()
+    {
+        using var client = factory.CreateClient();
+
+        using var json = JsonDocument.Parse(await client.GetStringAsync("/openapi/v1.json"));
+        var root = json.RootElement;
+
+        var scheme = root.GetProperty("components").GetProperty("securitySchemes").GetProperty("csrf");
+        Assert.Equal("apiKey", scheme.GetProperty("type").GetString());
+        Assert.Equal("header", scheme.GetProperty("in").GetString());
+        Assert.Equal("X-CSRF-TOKEN", scheme.GetProperty("name").GetString());
+
+        var paths = root.GetProperty("paths");
+        foreach (var unsafePath in new[] { "/api/v1/auth/login", "/api/v1/auth/register", "/api/v1/auth/logout" })
+        {
+            var security = paths.GetProperty(unsafePath).GetProperty("post").GetProperty("security");
+            Assert.Contains(security.EnumerateArray(), r => r.TryGetProperty("csrf", out _));
+        }
+
+        Assert.False(paths.GetProperty("/api/v1/auth/me").GetProperty("get").TryGetProperty("security", out _));
     }
 
     [Fact]
@@ -99,6 +123,10 @@ public sealed class ApiPipelineTests(PfmApiFactory factory) : IClassFixture<PfmA
         Assert.NotNull(services.GetRequiredService<RoleManager<IdentityRole<Guid>>>());
         Assert.NotNull(services.GetRequiredService<SignInManager<AppUser>>());
         Assert.NotNull(services.GetRequiredService<IAuthService>());
+
+        // A Application usa a MESMA instância do AppDbContext da requisição (filtro e proteção de dono incluídos).
+        Assert.Same(services.GetRequiredService<AppDbContext>(), services.GetRequiredService<IAppDbContext>());
+        Assert.Same(TimeProvider.System, services.GetRequiredService<TimeProvider>());
     }
 
     /// <summary>Serviço de autenticação que sempre lança, simulando uma falha inesperada.</summary>

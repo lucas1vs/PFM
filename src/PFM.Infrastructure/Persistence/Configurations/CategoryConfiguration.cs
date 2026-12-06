@@ -2,6 +2,7 @@ using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Metadata.Builders;
 using PFM.Domain.Categories;
 using PFM.Infrastructure.Identity;
+using PFM.Infrastructure.Persistence.Seed;
 
 namespace PFM.Infrastructure.Persistence.Configurations;
 
@@ -53,5 +54,8 @@ internal sealed class CategoryConfiguration : IEntityTypeConfiguration<Category>
         builder.HasIndex(category => new { category.UserId, category.ParentId, category.Kind, category.Name })
             .IsUnique()
             .HasFilter(null);
+
+        // Categorias globais iniciais, versionadas por migration (ver GlobalCategorySeed).
+        builder.HasData(GlobalCategorySeed.AsSeedData());
     }
 }

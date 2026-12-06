@@ -1,0 +1,21 @@
+using Microsoft.EntityFrameworkCore;
+using PFM.Domain.Accounts;
+using PFM.Domain.Categories;
+
+namespace PFM.Application.Common.Persistence;
+
+/// <summary>
+/// Acesso da Application aos dados, sem repositórios: só os DbSets que os casos de uso precisam e o SaveChanges.
+/// <para>
+/// A implementação é o <c>AppDbContext</c> da Infrastructure, que continua responsável pelo isolamento
+/// por usuário (filtro global nas consultas) e pela proteção de dono no <c>SaveChangesAsync</c>.
+/// </para>
+/// </summary>
+public interface IAppDbContext
+{
+    DbSet<FinancialSource> FinancialSources { get; }
+
+    DbSet<Category> Categories { get; }
+
+    Task<int> SaveChangesAsync(CancellationToken cancellationToken = default);
+}

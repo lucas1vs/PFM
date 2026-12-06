@@ -2,8 +2,10 @@ using Microsoft.AspNetCore.Identity;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.DependencyInjection.Extensions;
 using PFM.Application.Auth;
 using PFM.Application.Common;
+using PFM.Application.Common.Persistence;
 using PFM.Infrastructure.Identity;
 using PFM.Infrastructure.Persistence;
 
@@ -33,6 +35,10 @@ public static class DependencyInjection
         services.AddDbContext<AppDbContext>(options =>
             options.UseSqlServer(connectionString, sql =>
                 sql.MigrationsAssembly(typeof(AppDbContext).Assembly.FullName)));
+
+        // A Application acessa os dados pela interface; é a MESMA instância (scoped) do AppDbContext da requisição.
+        services.AddScoped<IAppDbContext>(provider => provider.GetRequiredService<AppDbContext>());
+        services.TryAddSingleton(TimeProvider.System);
 
         services.AddIdentityCore<AppUser>(ConfigureIdentity)
             .AddRoles<IdentityRole<Guid>>()

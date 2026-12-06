@@ -29,7 +29,7 @@ try
     });
     builder.Services.AddProblemDetails();
     builder.Services.AddExceptionHandler<GlobalExceptionHandler>();
-    builder.Services.AddOpenApi();
+    builder.Services.AddOpenApi(options => options.AddDocumentTransformer<CsrfOpenApiTransformer>());
 
     builder.Services.AddApplication();
     builder.Services.AddInfrastructure(builder.Configuration);
