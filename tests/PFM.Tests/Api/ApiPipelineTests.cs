@@ -71,7 +71,7 @@ public sealed class ApiPipelineTests(PfmApiFactory factory) : IClassFixture<PfmA
     public async Task ScalarEOpenApi_ForaDeDevelopment_NaoSaoExpostos()
     {
         using var client = factory
-            .WithWebHostBuilder(builder => builder.UseEnvironment("Production"))
+            .WithWebHostBuilder(builder => builder.UseEnvironment("Production").UseSetting("AllowedHosts", "localhost"))
             .CreateClient();
 
         // Fora de Development as rotas não existem; a política padrão (exigir login) responde 401

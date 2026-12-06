@@ -137,8 +137,8 @@ internal static class AuthenticationSetup
     }
 
     /// <summary>
-    /// Janela fixa por IP, sem fila. ATENÇÃO: atrás de proxy/load balancer o IP visto aqui é o do proxy;
-    /// será preciso configurar Forwarded Headers (pendência no README).
+    /// Janela fixa por IP, sem fila. Atrás de proxy, o IP é o do cliente só se o proxy estiver em
+    /// ForwardedHeaders:KnownProxies (senão todos os clientes dividem o limite do IP do proxy).
     /// </summary>
     private static RateLimitPartition<string> CreatePerIpLimiter(HttpContext context, RateLimitRule rule) =>
         RateLimitPartition.GetFixedWindowLimiter(

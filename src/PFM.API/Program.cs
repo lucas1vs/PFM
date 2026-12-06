@@ -1,5 +1,6 @@
 using PFM.API.Auth;
 using PFM.API.ErrorHandling;
+using PFM.API.Hosting;
 using PFM.Application;
 using PFM.Infrastructure;
 using Scalar.AspNetCore;
@@ -34,8 +35,12 @@ try
     builder.Services.AddApplication();
     builder.Services.AddInfrastructure(builder.Configuration);
     builder.Services.AddCookieAuthentication(builder.Configuration);
+    builder.Services.AddDeploymentSettings(builder.Configuration, builder.Environment);
 
     var app = builder.Build();
+
+    // Primeiro middleware: IP e esquema reais do cliente quando a API está atrás de um proxy configurado.
+    app.UseForwardedHeadersFromKnownProxies();
 
     app.UseExceptionHandler();
     app.UseStatusCodePages();

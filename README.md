@@ -87,8 +87,8 @@ Rode `docker compose up -d` (SQL Server + Mailpit) e a API pelo perfil `https`. 
   - violação de índice único (nome duplicado) → `409`;
   - demais exceções continuam `500` genérico com `traceId`.
 - **Operações em lote e SQL cru:** não usar `ExecuteUpdate`/`ExecuteDelete`, `FromSql`/`ExecuteSql` nem `IgnoreQueryFilters()` em entidades de usuário na API; cobrir com teste de arquitetura.
-- **Autenticação — próximos passos:** recuperação e troca de senha; MFA por app autenticador (opcional, além do código por e-mail); serviço de e-mail de produção; envio de e-mail em segundo plano (hoje o envio acontece durante a requisição, e o tempo de resposta pode variar); checagem de senha vazada (ex.: Have I Been Pwned, k-anonymity); Forwarded Headers ao publicar atrás de proxy/load balancer (senão o limite por IP enxerga só o IP do proxy).
-- **Banco:** login próprio da aplicação no SQL Server, com permissões mínimas, no lugar do `sa`.
+- **Autenticação — próximos passos:** recuperação e troca de senha; MFA por app autenticador (opcional, além do código por e-mail); serviço de e-mail de produção; envio de e-mail em segundo plano (hoje o envio acontece durante a requisição, e o tempo de resposta pode variar); checagem de senha vazada (ex.: Have I Been Pwned, k-anonymity); Data Protection de produção (chaves em volume persistente e protegidas por certificado, ver "Publicação"); cache distribuído para o limite de reenvio se houver mais de uma instância.
+- **Banco:** criar os logins `pfm_app` e `pfm_migrator` (script em `scripts/sql`) e trocar a connection string da API para o `pfm_app`.
 
 ## Como rodar
 
@@ -107,6 +107,37 @@ Pré-requisitos: .NET 11 SDK, Docker Desktop.
    Em Development: Scalar em `/scalar/v1`, Swagger UI em `/swagger`, documento OpenAPI em `/openapi/v1.json`.
 
 Testes: `dotnet test PFM.slnx`. Os testes de integração sobem um SQL Server descartável com Testcontainers, então o Docker precisa estar aberto.
+
+## Publicação (produção)
+
+Em Development nada disso é exigido; fora dele a API **não sobe** se faltar algo obrigatório. Toda configuração sensível vai em variáveis de ambiente (ou num cofre de segredos), nunca no repositório. Em variáveis de ambiente, `:` vira `__`.
+
+| Configuração | Exemplo (variável de ambiente) | Observação |
+|---|---|---|
+| `ConnectionStrings:DefaultConnection` | `ConnectionStrings__DefaultConnection` | com o login `pfm_app` (abaixo), nunca o `sa` |
+| `Logging:EmailHashKey` | `Logging__EmailHashKey` | chave aleatória, mínimo 32 caracteres, diferente da de desenvolvimento |
+| `Email:*` | `Email__From`, `Email__Smtp__Host`, `Email__Smtp__Port`, `Email__Smtp__Username`, `Email__Smtp__Password` | `Security: None` (sem TLS) é recusado fora de Development |
+| `AllowedHosts` | `AllowedHosts=api.seudominio.com.br` | domínios da API separados por `;`; `*` é recusado fora de Development |
+| `ForwardedHeaders:KnownProxies` | `ForwardedHeaders__KnownProxies__0=10.0.0.5` | IP do proxy reverso / load balancer (ver abaixo) |
+
+- **Proxy reverso:** com `ForwardedHeaders:KnownProxies` configurado, o primeiro middleware passa a usar o `X-Forwarded-For` e o `X-Forwarded-Proto` **só quando a conexão vem de um desses IPs**, e só o último salto (`ForwardLimit = 1`). Assim o limite por IP enxerga o cliente real. Sem a configuração, os headers são ignorados (todos os clientes atrás do proxy dividiriam o mesmo limite). Nunca coloque ali um IP que não seja do seu proxy: quem estiver nele pode escolher o próprio IP.
+- **Data Protection** (protege os cookies de sessão, login pendente e dispositivo confiável): a aplicação já usa o nome fixo `PFM`. Em produção, as chaves precisam:
+  - ficar num **volume persistente**, compartilhado por todas as instâncias (`PersistKeysToFileSystem`), senão todo deploy ou reinício desloga todo mundo e invalida os dispositivos confiáveis;
+  - ser **protegidas em repouso** por um certificado (`ProtectKeysWithCertificate`), com o certificado fora do volume das chaves.
+
+  Isso entra no código junto com a definição da hospedagem (caminho do volume e origem do certificado).
+- **Banco com permissões mínimas:** `scripts/sql/create-app-logins.sql` cria dois logins, sem nenhuma senha no arquivo (elas entram por `-v` no `sqlcmd`):
+  - `pfm_app` (`db_datareader` + `db_datawriter`): o único usado pela API;
+  - `pfm_migrator` (`db_owner` no banco do PFM): só para aplicar migrations, fora da API.
+
+  `sqlcmd -S <servidor> -U sa -C -i scripts/sql/create-app-logins.sql -v DatabaseName="PFM" AppPassword="<senha>" MigratorPassword="<outra senha>"`
+- **Uma instância só, por enquanto:** o limite por usuário no reenvio de códigos fica em memória. Com várias instâncias (ou depois de um reinício) cada uma conta separado. Com mais de uma instância, levar para um cache distribuído.
+
+### Riscos aceitos
+
+- **Código por e-mail reutilizável dentro da validade:** o código é um TOTP do Identity (sem tabela de códigos). Enquanto estiver válido (poucos minutos), o mesmo código pode ser usado de novo, por exemplo em outra aba com login pendente do mesmo usuário. Mitigação: validade curta, o código só vale junto com a senha certa (cookie de login pendente) e erros contam para o bloqueio.
+- **Bloqueio usado como negação de serviço:** quem souber o e-mail de alguém pode errar a senha 5 vezes de propósito e bloquear a conta por 15 minutos. É o preço de frear tentativas de senha; o limite por IP reduz o ritmo, e o bloqueio acaba sozinho.
+- **Tempo de resposta:** o reenvio de confirmação tem tempo mínimo de 3 s, mas um SMTP mais lento que isso ainda pode fazer a resposta de uma conta pendente demorar mais. O envio em segundo plano (próximos passos) resolve de vez.
 
 ## Roadmap
 
