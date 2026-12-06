@@ -138,6 +138,18 @@ public sealed class ApiPipelineTests(PfmApiFactory factory) : IClassFixture<PfmA
         public Task<LoginResult> LoginAsync(LoginRequest request, CancellationToken cancellationToken = default) =>
             throw new InvalidOperationException(SecretExceptionMessage);
 
+        public Task<bool> ConfirmEmailAsync(ConfirmEmailRequest request, CancellationToken cancellationToken = default) =>
+            throw new InvalidOperationException(SecretExceptionMessage);
+
+        public Task ResendConfirmationAsync(ResendConfirmationRequest request, CancellationToken cancellationToken = default) =>
+            throw new InvalidOperationException(SecretExceptionMessage);
+
+        public Task<bool> VerifyLoginAsync(VerifyLoginRequest request, CancellationToken cancellationToken = default) =>
+            throw new InvalidOperationException(SecretExceptionMessage);
+
+        public Task<bool> ResendLoginCodeAsync(CancellationToken cancellationToken = default) =>
+            throw new InvalidOperationException(SecretExceptionMessage);
+
         public Task LogoutAsync() => throw new InvalidOperationException(SecretExceptionMessage);
 
         public Task<UserProfile?> GetProfileAsync(Guid userId, CancellationToken cancellationToken = default) =>

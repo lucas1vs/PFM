@@ -11,7 +11,8 @@ using PFM.Application.Common;
 namespace PFM.API.Controllers;
 
 /// <summary>
-/// Cadastro, login e sessão por cookie. A regra fica no <see cref="IAuthService"/>; aqui só HTTP.
+/// Cadastro, confirmação de e-mail, login em duas etapas (senha + código por e-mail) e sessão por cookie.
+/// A regra fica no <see cref="IAuthService"/>; aqui só HTTP.
 /// <para>
 /// CSRF: todo POST exige o header X-CSRF-TOKEN com o token de GET /csrf. O token é ligado ao usuário,
 /// então o cliente deve buscar um novo depois do login e depois do logout.
@@ -23,7 +24,14 @@ public sealed class AuthController(IAuthService authService) : ControllerBase
 {
     public const string InvalidCredentialsMessage = "E-mail ou senha inválidos.";
     public const string RegisterAcceptedMessage =
-        "Cadastro recebido. Se o e-mail informado puder ser usado, você já pode entrar com ele.";
+        "Cadastro recebido. Se o e-mail puder ser usado, enviamos um código para confirmá-lo.";
+    public const string LoginCodeSentMessage = "Enviamos um código de acesso para o seu e-mail.";
+    public const string InvalidCodeMessage = "Código inválido ou expirado.";
+    public const string NoPendingLoginMessage = "Não há login pendente. Entre com e-mail e senha novamente.";
+    public const string EmailNotConfirmedTitle = "E-mail não confirmado.";
+    public const string EmailNotConfirmedMessage = "Confirme seu e-mail para entrar. Enviamos um novo código.";
+    public const string ConfirmationResentMessage =
+        "Se houver uma conta aguardando confirmação com este e-mail, enviamos um novo código.";
 
     [AllowAnonymous]
     [HttpPost("register")]
@@ -63,7 +71,9 @@ public sealed class AuthController(IAuthService authService) : ControllerBase
     [HttpPost("login")]
     [EnableRateLimiting(AuthenticationSetup.LoginRateLimitPolicy)]
     [ProducesResponseType(StatusCodes.Status204NoContent)]
+    [ProducesResponseType<LoginCodeResponse>(StatusCodes.Status202Accepted)]
     [ProducesResponseType<ProblemDetails>(StatusCodes.Status401Unauthorized)]
+    [ProducesResponseType<ProblemDetails>(StatusCodes.Status403Forbidden)]
     public async Task<IActionResult> Login(
         LoginRequest request,
         [FromServices] IValidator<LoginRequest> validator,
@@ -75,11 +85,92 @@ public sealed class AuthController(IAuthService authService) : ControllerBase
             return ValidationFailed(validation);
         }
 
-        var result = await authService.LoginAsync(request, cancellationToken);
-        return result == LoginResult.Succeeded
-            ? NoContent()
-            : Problem(title: InvalidCredentialsMessage, detail: InvalidCredentialsMessage, statusCode: StatusCodes.Status401Unauthorized);
+        return await authService.LoginAsync(request, cancellationToken) switch
+        {
+            // Dispositivo confiável: a sessão já foi criada.
+            LoginResult.Succeeded => NoContent(),
+            LoginResult.RequiresCode => Accepted(new LoginCodeResponse(true, LoginCodeSentMessage)),
+            LoginResult.EmailNotConfirmed => Problem(
+                title: EmailNotConfirmedTitle, detail: EmailNotConfirmedMessage, statusCode: StatusCodes.Status403Forbidden),
+            _ => InvalidCredentials(),
+        };
     }
+
+    /// <summary>Segunda etapa do login: o código enviado por e-mail. Com rememberDevice, não pede código por 30 dias.</summary>
+    [AllowAnonymous]
+    [HttpPost("login/verify")]
+    [EnableRateLimiting(AuthenticationSetup.VerifyRateLimitPolicy)]
+    [ProducesResponseType(StatusCodes.Status204NoContent)]
+    [ProducesResponseType<ProblemDetails>(StatusCodes.Status401Unauthorized)]
+    public async Task<IActionResult> VerifyLogin(
+        VerifyLoginRequest request,
+        [FromServices] IValidator<VerifyLoginRequest> validator,
+        CancellationToken cancellationToken)
+    {
+        var validation = await validator.ValidateAsync(request, cancellationToken);
+        if (!validation.IsValid)
+        {
+            return ValidationFailed(validation);
+        }
+
+        return await authService.VerifyLoginAsync(request, cancellationToken)
+            ? NoContent()
+            : Problem(title: InvalidCodeMessage, detail: InvalidCodeMessage, statusCode: StatusCodes.Status401Unauthorized);
+    }
+
+    [AllowAnonymous]
+    [HttpPost("login/resend")]
+    [EnableRateLimiting(AuthenticationSetup.ResendRateLimitPolicy)]
+    [ProducesResponseType<MessageResponse>(StatusCodes.Status202Accepted)]
+    [ProducesResponseType<ProblemDetails>(StatusCodes.Status401Unauthorized)]
+    public async Task<IActionResult> ResendLoginCode(CancellationToken cancellationToken) =>
+        await authService.ResendLoginCodeAsync(cancellationToken)
+            ? Accepted(new MessageResponse(LoginCodeSentMessage))
+            : Problem(title: NoPendingLoginMessage, detail: NoPendingLoginMessage, statusCode: StatusCodes.Status401Unauthorized);
+
+    [AllowAnonymous]
+    [HttpPost("confirm-email")]
+    [EnableRateLimiting(AuthenticationSetup.VerifyRateLimitPolicy)]
+    [ProducesResponseType(StatusCodes.Status204NoContent)]
+    [ProducesResponseType<ProblemDetails>(StatusCodes.Status400BadRequest)]
+    public async Task<IActionResult> ConfirmEmail(
+        ConfirmEmailRequest request,
+        [FromServices] IValidator<ConfirmEmailRequest> validator,
+        CancellationToken cancellationToken)
+    {
+        var validation = await validator.ValidateAsync(request, cancellationToken);
+        if (!validation.IsValid)
+        {
+            return ValidationFailed(validation);
+        }
+
+        return await authService.ConfirmEmailAsync(request, cancellationToken)
+            ? NoContent()
+            : Problem(title: InvalidCodeMessage, detail: InvalidCodeMessage, statusCode: StatusCodes.Status400BadRequest);
+    }
+
+    /// <summary>Resposta sempre igual, exista ou não o e-mail.</summary>
+    [AllowAnonymous]
+    [HttpPost("confirm-email/resend")]
+    [EnableRateLimiting(AuthenticationSetup.ResendRateLimitPolicy)]
+    [ProducesResponseType<MessageResponse>(StatusCodes.Status202Accepted)]
+    public async Task<IActionResult> ResendConfirmation(
+        ResendConfirmationRequest request,
+        [FromServices] IValidator<ResendConfirmationRequest> validator,
+        CancellationToken cancellationToken)
+    {
+        var validation = await validator.ValidateAsync(request, cancellationToken);
+        if (!validation.IsValid)
+        {
+            return ValidationFailed(validation);
+        }
+
+        await authService.ResendConfirmationAsync(request, cancellationToken);
+        return Accepted(new MessageResponse(ConfirmationResentMessage));
+    }
+
+    private ObjectResult InvalidCredentials() =>
+        Problem(title: InvalidCredentialsMessage, detail: InvalidCredentialsMessage, statusCode: StatusCodes.Status401Unauthorized);
 
     [HttpPost("logout")]
     [ProducesResponseType(StatusCodes.Status204NoContent)]
@@ -126,3 +217,5 @@ public sealed class AuthController(IAuthService authService) : ControllerBase
 public sealed record MessageResponse(string Message);
 
 public sealed record CsrfTokenResponse(string Token);
+
+public sealed record LoginCodeResponse(bool RequiresCode, string Message);

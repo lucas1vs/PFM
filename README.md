@@ -36,24 +36,43 @@ tests/
 
 ## Autenticação
 
-Cookie de sessão com ASP.NET Core Identity, pensado para o front web no mesmo domínio (sem JWT).
+Cookie de sessão com ASP.NET Core Identity, pensado para o front web no mesmo domínio (sem JWT), com e-mail confirmado e código por e-mail no login.
 
 | Rota | Acesso | Resposta |
 |---|---|---|
 | `GET /api/v1/auth/csrf` | anônimo | `200 { token }` e cookie `__Host-pfm-csrf` |
-| `POST /api/v1/auth/register` | anônimo + CSRF | `202` com mensagem neutra (não faz login) |
-| `POST /api/v1/auth/login` | anônimo + CSRF | `204` e cookie `__Host-pfm`; falha: `401 "E-mail ou senha inválidos."` |
+| `POST /api/v1/auth/register` | anônimo + CSRF | `202` com mensagem neutra; envia o código de confirmação (não faz login) |
+| `POST /api/v1/auth/confirm-email` | anônimo + CSRF | `{ email, code }` → `204`; falha: `400 "Código inválido ou expirado."` |
+| `POST /api/v1/auth/confirm-email/resend` | anônimo + CSRF | `{ email }` → `202`, sempre a mesma resposta |
+| `POST /api/v1/auth/login` | anônimo + CSRF | senha certa: `202` e código por e-mail (ou `204` em dispositivo confiável); e-mail não confirmado com senha certa: `403`; falha: `401 "E-mail ou senha inválidos."` |
+| `POST /api/v1/auth/login/verify` | anônimo + CSRF | `{ code, rememberDevice }` → `204` e cookie `__Host-pfm`; falha: `401` |
+| `POST /api/v1/auth/login/resend` | anônimo + CSRF | `202`; sem login pendente: `401` |
 | `POST /api/v1/auth/logout` | logado + CSRF | `204` |
 | `GET /api/v1/auth/me` | logado | `200 { id, email, name }` |
 
 - **Fechado por padrão:** toda rota exige login, exceto as marcadas como anônimas (acima) e a documentação em Development. Sem login → `401`; sem permissão → `403`; nunca redireciona.
-- **Cookie `__Host-pfm`:** HttpOnly, Secure, SameSite=Strict, Path=/, sem Domain; sessão de 30 minutos renovada com o uso; sem "lembrar de mim".
-- **CSRF:** todo `POST/PUT/PATCH/DELETE` exige o header `X-CSRF-TOKEN`. O token é ligado ao usuário, então o front deve chamar `GET /csrf` **ao abrir, depois do login e depois do logout**. Sem token válido → `400`.
+- **Códigos por e-mail:** 6 dígitos, gerados pelo próprio Identity (TOTP ligado ao `SecurityStamp`, sem tabela de códigos), válidos por poucos minutos. Errar o código conta para o bloqueio.
+- **Cookies** (todos HttpOnly, Secure, SameSite=Strict, Path=/, sem Domain):
+  - `__Host-pfm`: sessão de 30 minutos renovada com o uso; sem "lembrar de mim";
+  - `__Host-pfm-2fa`: login pendente (senha certa, esperando o código), 5 minutos;
+  - `__Host-pfm-device`: "confiar neste dispositivo" (`rememberDevice: true`), 30 dias sem pedir código.
+- **CSRF:** todo `POST/PUT/PATCH/DELETE` exige o header `X-CSRF-TOKEN`. O token é ligado ao usuário, então o front deve chamar `GET /csrf` **ao abrir, depois do login (verify) e depois do logout**. Sem token válido → `400`.
 - **Senha:** 8 a 128 caracteres, com maiúscula, minúscula, número e caractere especial.
-- **Logout revoga todas as sessões:** troca o `SecurityStamp` do usuário, e o cookie é conferido com o banco a cada requisição (`Authentication:SecurityStampValidationIntervalSeconds`, padrão `0`). Outras abas, outros dispositivos e cookies copiados passam a receber `401`.
-- **Bloqueio:** 5 senhas erradas bloqueiam a conta por 15 minutos (a resposta continua a mesma mensagem genérica).
-- **Limite de requisições por IP** (seção `RateLimiting` do `appsettings.json`): login 5/minuto, cadastro 3/10 minutos → `429`.
-- **Respostas genéricas:** o cliente nunca descobre se um e-mail existe; o motivo real vai para o log, que nunca registra senha nem e-mail (só o Id do usuário ou um hash do e-mail).
+- **Logout revoga todas as sessões:** troca o `SecurityStamp` do usuário, e os cookies são conferidos com o banco a cada requisição (`Authentication:SecurityStampValidationIntervalSeconds`, padrão `0`). Outras abas, outros dispositivos, cookies copiados e dispositivos confiáveis deixam de valer.
+- **Bloqueio:** 5 tentativas erradas (senha ou código) bloqueiam a conta por 15 minutos (a resposta continua genérica).
+- **Limite de requisições por IP** (seção `RateLimiting` do `appsettings.json`): login 5/minuto, cadastro 3/10 minutos, conferência de código 5/minuto, reenvio de código 3/10 minutos → `429`.
+- **Respostas genéricas:** o cliente nunca descobre se um e-mail existe. Cadastro com e-mail já confirmado responde igual e avisa o dono por e-mail. O motivo real vai para o log, que nunca registra senha, código nem e-mail (só o Id do usuário ou um hash do e-mail).
+- **E-mail:** SMTP com MailKit (seção `Email`). Em desenvolvimento vai para o Mailpit; em produção, usuário e senha do SMTP ficam em User Secrets ou variáveis de ambiente.
+
+### Testando no Swagger (Development)
+
+Rode `docker compose up -d` (SQL Server + Mailpit) e a API pelo perfil `https`. Os e-mails aparecem em http://127.0.0.1:8025.
+
+1. `GET /api/v1/auth/csrf` → copie o `token` → **Authorize** → cole em `csrf`.
+2. `POST /register` → veja o código no Mailpit → `POST /confirm-email` com `{ email, code }`.
+3. `POST /login` → `202` → veja o novo código no Mailpit → `POST /login/verify` com `{ code, rememberDevice }` → `204`.
+4. Pegue um novo token em `GET /csrf` e cole de novo no **Authorize** (o token muda depois do login).
+5. `GET /me` → `200`; `POST /logout` → `204`; `GET /me` → `401`.
 
 ## Requisitos pendentes (obrigatórios)
 
@@ -65,7 +84,7 @@ Cookie de sessão com ASP.NET Core Identity, pensado para o front web no mesmo d
   - violação de índice único (nome duplicado) → `409`;
   - demais exceções continuam `500` genérico com `traceId`.
 - **Operações em lote e SQL cru:** não usar `ExecuteUpdate`/`ExecuteDelete`, `FromSql`/`ExecuteSql` nem `IgnoreQueryFilters()` em entidades de usuário na API; cobrir com teste de arquitetura.
-- **Autenticação — próximos passos:** confirmação de e-mail; recuperação e troca de senha; MFA; checagem de senha vazada (ex.: Have I Been Pwned, k-anonymity); Forwarded Headers ao publicar atrás de proxy/load balancer (senão o limite por IP enxerga só o IP do proxy).
+- **Autenticação — próximos passos:** recuperação e troca de senha; MFA por app autenticador (opcional, além do código por e-mail); serviço de e-mail de produção; envio de e-mail em segundo plano (hoje o envio acontece durante a requisição, e o tempo de resposta pode variar); checagem de senha vazada (ex.: Have I Been Pwned, k-anonymity); Forwarded Headers ao publicar atrás de proxy/load balancer (senão o limite por IP enxerga só o IP do proxy).
 - **Banco:** login próprio da aplicação no SQL Server, com permissões mínimas, no lugar do `sa`.
 
 ## Como rodar
@@ -73,7 +92,7 @@ Cookie de sessão com ASP.NET Core Identity, pensado para o front web no mesmo d
 Pré-requisitos: .NET 11 SDK, Docker Desktop.
 
 1. Copie `.env.example` para `.env` e defina uma senha forte para o `sa` (o `.env` não vai para o git).
-2. Suba o SQL Server: `docker compose up -d`
+2. Suba o SQL Server e o Mailpit (e-mails de desenvolvimento, em http://127.0.0.1:8025): `docker compose up -d`
 3. Configure a connection string nos User Secrets da API (nunca no `appsettings`):
    `dotnet user-secrets set "ConnectionStrings:DefaultConnection" "Server=127.0.0.1,1433;Database=PFM;User Id=sa;Password=<senha do .env>;TrustServerCertificate=True;Encrypt=True" --project src/PFM.API`
 4. Restaure as ferramentas e aplique as migrations:

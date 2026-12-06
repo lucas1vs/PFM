@@ -19,21 +19,35 @@ internal static class AuthenticationSetup
 
     public const string LoginRateLimitPolicy = "auth-login";
     public const string RegisterRateLimitPolicy = "auth-register";
+    public const string VerifyRateLimitPolicy = "auth-verify";
+    public const string ResendRateLimitPolicy = "auth-resend";
+
+    public const string TwoFactorPendingCookieName = "__Host-pfm-2fa";
+    public const string TrustedDeviceCookieName = "__Host-pfm-device";
 
     public static IServiceCollection AddCookieAuthentication(this IServiceCollection services, IConfiguration configuration)
     {
         services.AddAuthentication(IdentityConstants.ApplicationScheme)
-            .AddIdentityCookies();
+            .AddIdentityCookies(cookies =>
+            {
+                // Login pendente (senha certa, esperando o código por e-mail): 5 minutos.
+                cookies.TwoFactorUserIdCookie?.Configure(options =>
+                {
+                    ConfigureHostCookie(options, TwoFactorPendingCookieName);
+                    options.ExpireTimeSpan = TimeSpan.FromMinutes(5);
+                });
+
+                // "Confiar neste dispositivo": 30 dias. Invalidado pelo logout (troca do SecurityStamp).
+                cookies.TwoFactorRememberMeCookie?.Configure(options =>
+                {
+                    ConfigureHostCookie(options, TrustedDeviceCookieName);
+                    options.ExpireTimeSpan = TimeSpan.FromDays(30);
+                });
+            });
 
         services.ConfigureApplicationCookie(options =>
         {
-            // Prefixo __Host-: o navegador só aceita o cookie com Secure, Path=/ e sem Domain.
-            options.Cookie.Name = AuthCookieName;
-            options.Cookie.HttpOnly = true;
-            options.Cookie.SecurePolicy = CookieSecurePolicy.Always;
-            options.Cookie.SameSite = SameSiteMode.Strict;
-            options.Cookie.Path = "/";
-            options.Cookie.Domain = null;
+            ConfigureHostCookie(options, AuthCookieName);
 
             // Sessão de 30 minutos, renovada com o uso. O login é sempre não persistente (sem "lembrar de mim").
             options.ExpireTimeSpan = TimeSpan.FromMinutes(30);
@@ -78,11 +92,25 @@ internal static class AuthenticationSetup
         return services;
     }
 
+    /// <summary>
+    /// Prefixo __Host-: o navegador só aceita o cookie com Secure, Path=/ e sem Domain.
+    /// HttpOnly (JavaScript não lê) e SameSite=Strict (não vai em requisições vindas de outros sites).
+    /// </summary>
+    private static void ConfigureHostCookie(Microsoft.AspNetCore.Authentication.Cookies.CookieAuthenticationOptions options, string name)
+    {
+        options.Cookie.Name = name;
+        options.Cookie.HttpOnly = true;
+        options.Cookie.SecurePolicy = CookieSecurePolicy.Always;
+        options.Cookie.SameSite = SameSiteMode.Strict;
+        options.Cookie.Path = "/";
+        options.Cookie.Domain = null;
+    }
+
     private static void AddRateLimiting(this IServiceCollection services, IConfiguration configuration)
     {
         services.AddOptions<RateLimitingOptions>()
             .Bind(configuration.GetSection(RateLimitingOptions.SectionName))
-            .Validate(options => options.Login.IsValid && options.Register.IsValid,
+            .Validate(options => options.Login.IsValid && options.Register.IsValid && options.Verify.IsValid && options.Resend.IsValid,
                 $"Configuração '{RateLimitingOptions.SectionName}' inválida: PermitLimit e WindowSeconds devem ser maiores que zero.")
             .ValidateOnStart();
 
@@ -95,6 +123,10 @@ internal static class AuthenticationSetup
                 CreatePerIpLimiter(context, context.RequestServices.GetRequiredService<IOptions<RateLimitingOptions>>().Value.Login));
             options.AddPolicy(RegisterRateLimitPolicy, context =>
                 CreatePerIpLimiter(context, context.RequestServices.GetRequiredService<IOptions<RateLimitingOptions>>().Value.Register));
+            options.AddPolicy(VerifyRateLimitPolicy, context =>
+                CreatePerIpLimiter(context, context.RequestServices.GetRequiredService<IOptions<RateLimitingOptions>>().Value.Verify));
+            options.AddPolicy(ResendRateLimitPolicy, context =>
+                CreatePerIpLimiter(context, context.RequestServices.GetRequiredService<IOptions<RateLimitingOptions>>().Value.Resend));
         });
     }
 
@@ -145,6 +177,12 @@ internal sealed class RateLimitingOptions
     public RateLimitRule Login { get; set; } = new();
 
     public RateLimitRule Register { get; set; } = new();
+
+    /// <summary>Conferência de códigos (login e confirmação de e-mail).</summary>
+    public RateLimitRule Verify { get; set; } = new();
+
+    /// <summary>Reenvio de códigos (login e confirmação de e-mail).</summary>
+    public RateLimitRule Resend { get; set; } = new();
 }
 
 internal sealed class RateLimitRule

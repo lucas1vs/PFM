@@ -5,7 +5,9 @@ using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
 using PFM.Application.Auth;
 using PFM.Application.Common;
+using PFM.Application.Common.Email;
 using PFM.Application.Common.Persistence;
+using PFM.Infrastructure.Email;
 using PFM.Infrastructure.Identity;
 using PFM.Infrastructure.Persistence;
 
@@ -43,9 +45,14 @@ public static class DependencyInjection
         services.AddIdentityCore<AppUser>(ConfigureIdentity)
             .AddRoles<IdentityRole<Guid>>()
             .AddEntityFrameworkStores<AppDbContext>()
-            .AddSignInManager();
+            .AddSignInManager()
+            // Códigos de 6 dígitos por e-mail (TOTP do Identity), usados na confirmação e no login.
+            .AddTokenProvider<EmailTokenProvider<AppUser>>(TokenOptions.DefaultEmailProvider);
 
         services.AddScoped<IAuthService, IdentityAuthService>();
+
+        services.AddOptions<EmailOptions>().Bind(configuration.GetSection(EmailOptions.SectionName));
+        services.AddScoped<IEmailSender, SmtpEmailSender>();
 
         return services;
     }
@@ -70,8 +77,9 @@ public static class DependencyInjection
         // Login por e-mail único (comparação pelo e-mail normalizado, sem diferenciar maiúsculas).
         options.User.RequireUniqueEmail = true;
 
-        // Confirmação de e-mail ainda não implementada (pendência registrada no README).
-        options.SignIn.RequireConfirmedEmail = false;
+        // Só entra quem confirmou o e-mail (código de 6 dígitos enviado no cadastro).
+        options.Tokens.EmailConfirmationTokenProvider = TokenOptions.DefaultEmailProvider;
+        options.SignIn.RequireConfirmedEmail = true;
         options.SignIn.RequireConfirmedAccount = false;
     }
 }

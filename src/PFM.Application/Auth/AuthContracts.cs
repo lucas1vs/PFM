@@ -21,11 +21,29 @@ public sealed record RegisterResult(bool Accepted, IReadOnlyDictionary<string, s
 }
 
 /// <summary>
-/// Resultado do login: sucesso ou falha genérica. O motivo real (e-mail inexistente, senha errada,
-/// conta bloqueada) só vai para o log, nunca para o cliente.
+/// Resultado do login. O motivo real de uma falha (e-mail inexistente, senha errada, conta bloqueada)
+/// só vai para o log, nunca para o cliente.
 /// </summary>
 public enum LoginResult
 {
+    /// <summary>Sessão criada direto (dispositivo marcado como confiável).</summary>
     Succeeded,
+
+    /// <summary>Senha certa: código enviado por e-mail; a sessão só é criada em /login/verify.</summary>
+    RequiresCode,
+
+    /// <summary>Senha certa, mas o e-mail ainda não foi confirmado: um novo código de confirmação foi enviado.</summary>
+    EmailNotConfirmed,
+
+    /// <summary>Falha genérica.</summary>
     Failed,
 }
+
+/// <summary>Confirmação do e-mail com o código de 6 dígitos recebido no cadastro.</summary>
+public sealed record ConfirmEmailRequest(string Email, string Code);
+
+/// <summary>Pedido de novo código de confirmação de e-mail.</summary>
+public sealed record ResendConfirmationRequest(string Email);
+
+/// <summary>Segunda etapa do login: código de 6 dígitos e se este dispositivo passa a ser confiável por 30 dias.</summary>
+public sealed record VerifyLoginRequest(string Code, bool RememberDevice);

@@ -44,3 +44,32 @@ internal sealed class LoginRequestValidator : AbstractValidator<LoginRequest>
             .MaximumLength(AuthRules.PasswordMaxLength).WithMessage("Senha inválida.");
     }
 }
+
+internal sealed class ConfirmEmailRequestValidator : AbstractValidator<ConfirmEmailRequest>
+{
+    public ConfirmEmailRequestValidator()
+    {
+        RuleFor(r => r.Email).NotEmpty().WithMessage("E-mail é obrigatório.")
+            .MaximumLength(AuthRules.EmailMaxLength).WithMessage("E-mail inválido.");
+        RuleFor(r => r.Code).Must(AuthRules.IsValidCode)
+            .WithMessage($"Informe o código de {AuthRules.CodeLength} dígitos enviado por e-mail.");
+    }
+}
+
+internal sealed class ResendConfirmationRequestValidator : AbstractValidator<ResendConfirmationRequest>
+{
+    public ResendConfirmationRequestValidator()
+    {
+        RuleFor(r => r.Email).NotEmpty().WithMessage("E-mail é obrigatório.")
+            .MaximumLength(AuthRules.EmailMaxLength).WithMessage("E-mail inválido.");
+    }
+}
+
+internal sealed class VerifyLoginRequestValidator : AbstractValidator<VerifyLoginRequest>
+{
+    public VerifyLoginRequestValidator()
+    {
+        RuleFor(r => r.Code).Must(AuthRules.IsValidCode)
+            .WithMessage($"Informe o código de {AuthRules.CodeLength} dígitos enviado por e-mail.");
+    }
+}
