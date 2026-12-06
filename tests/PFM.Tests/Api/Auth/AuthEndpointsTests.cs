@@ -139,6 +139,7 @@ public sealed class AuthEndpointsTests(SqlServerFixture database) : IDisposable
         Assert.True(identity.Lockout.AllowedForNewUsers);
         Assert.True(identity.User.RequireUniqueEmail);
         Assert.False(identity.SignIn.RequireConfirmedEmail);
+        Assert.Equal(TimeSpan.Zero, factory.Services.GetRequiredService<IOptions<SecurityStampValidatorOptions>>().Value.ValidationInterval);
     }
 
     // ---------- 401 / acesso anônimo ----------
@@ -455,6 +456,72 @@ public sealed class AuthEndpointsTests(SqlServerFixture database) : IDisposable
         }
     }
 
+    // ---------- Revogação de sessões (SecurityStamp) ----------
+
+    [Fact]
+    public async Task Logout_CookieCopiadoAntesDoLogout_PassaADar401()
+    {
+        var factory = CreateFactory();
+        var email = await RegisterAsync(factory);
+        using var raw = factory.CreateRawClient();
+
+        var authCookie = await LoginRawAsync(raw, email);
+        Assert.Equal(HttpStatusCode.OK, (await GetMeRawAsync(raw, authCookie)).StatusCode);
+
+        // Logout com o próprio cookie; a cópia guardada antes não pode mais servir.
+        var (csrfCookie, token) = await GetCsrfRawAsync(raw, authCookie);
+        using var logout = new HttpRequestMessage(HttpMethod.Post, "/api/v1/auth/logout");
+        logout.Headers.Add("Cookie", $"{authCookie}; {csrfCookie}");
+        logout.Headers.Add("X-CSRF-TOKEN", token);
+        Assert.Equal(HttpStatusCode.NoContent, (await raw.SendAsync(logout)).StatusCode);
+
+        Assert.Equal(HttpStatusCode.Unauthorized, (await GetMeRawAsync(raw, authCookie)).StatusCode);
+    }
+
+    [Fact]
+    public async Task Logout_EmUmaSessao_DerrubaAsOutrasDoMesmoUsuario()
+    {
+        var factory = CreateFactory();
+        var email = await RegisterAsync(factory);
+        using var notebook = factory.CreateSession();
+        using var phone = factory.CreateSession();
+        await LoginSessionAsync(notebook, email);
+        await LoginSessionAsync(phone, email);
+        Assert.Equal(HttpStatusCode.OK, (await phone.MeAsync()).StatusCode);
+
+        Assert.Equal(HttpStatusCode.NoContent, (await notebook.LogoutAsync()).StatusCode);
+
+        Assert.Equal(HttpStatusCode.Unauthorized, (await notebook.MeAsync()).StatusCode);
+        Assert.Equal(HttpStatusCode.Unauthorized, (await phone.MeAsync()).StatusCode);
+    }
+
+    [Fact]
+    public async Task Logout_DepoisDele_LoginNovoFunciona()
+    {
+        var factory = CreateFactory();
+        var email = await RegisterAsync(factory);
+        using var session = factory.CreateSession();
+        await LoginSessionAsync(session, email);
+        Assert.Equal(HttpStatusCode.NoContent, (await session.LogoutAsync()).StatusCode);
+
+        await LoginSessionAsync(session, email);
+
+        Assert.Equal(HttpStatusCode.OK, (await session.MeAsync()).StatusCode);
+    }
+
+    [Fact]
+    public async Task SessaoAtiva_SemLogout_ContinuaValidaEmVariasRequisicoes()
+    {
+        // Com validação do SecurityStamp a cada requisição, a sessão normal não pode cair sozinha.
+        using var session = CreateFactory().CreateSession();
+        await session.RegisterAndLoginAsync();
+
+        for (var i = 0; i < 5; i++)
+        {
+            Assert.Equal(HttpStatusCode.OK, (await session.MeAsync()).StatusCode);
+        }
+    }
+
     // ---------- ICurrentUser ----------
 
     [Fact]
@@ -481,6 +548,58 @@ public sealed class AuthEndpointsTests(SqlServerFixture database) : IDisposable
         var factory = new AuthApiFactory(database.ConnectionString, loginPermitLimit, registerPermitLimit, configureServices);
         _disposables.Add(factory);
         return factory;
+    }
+
+    private static async Task<string> RegisterAsync(AuthApiFactory factory)
+    {
+        using var session = factory.CreateSession();
+        var email = ApiSession.NewEmail();
+        await session.RefreshCsrfAsync();
+        (await session.RegisterAsync("Maria", email, ApiSession.StrongPassword)).EnsureSuccessStatusCode();
+        return email;
+    }
+
+    private static async Task LoginSessionAsync(ApiSession session, string email)
+    {
+        await session.RefreshCsrfAsync();
+        (await session.LoginAsync(email, ApiSession.StrongPassword)).EnsureSuccessStatusCode();
+        await session.RefreshCsrfAsync();
+    }
+
+    /// <summary>Token CSRF e o par "nome=valor" do cookie, gerados para quem envia <paramref name="authCookie"/>.</summary>
+    private static async Task<(string Cookie, string Token)> GetCsrfRawAsync(HttpClient raw, string? authCookie = null)
+    {
+        using var request = new HttpRequestMessage(HttpMethod.Get, "/api/v1/auth/csrf");
+        if (authCookie is not null)
+        {
+            request.Headers.Add("Cookie", authCookie);
+        }
+
+        using var response = await raw.SendAsync(request);
+        var cookie = SetCookies(response).Single(c => c.StartsWith("__Host-pfm-csrf=", StringComparison.Ordinal)).Split(';')[0];
+        return (cookie, (await response.Content.ReadFromJsonAsync<CsrfTokenResponse>())!.Token);
+    }
+
+    /// <summary>Faz login sem cookie jar e devolve o par "nome=valor" do cookie de sessão (a "cópia").</summary>
+    private static async Task<string> LoginRawAsync(HttpClient raw, string email)
+    {
+        var (csrfCookie, token) = await GetCsrfRawAsync(raw);
+        using var request = new HttpRequestMessage(HttpMethod.Post, "/api/v1/auth/login")
+        {
+            Content = JsonContent.Create(new { email, password = ApiSession.StrongPassword }),
+        };
+        request.Headers.Add("Cookie", csrfCookie);
+        request.Headers.Add("X-CSRF-TOKEN", token);
+        using var response = await raw.SendAsync(request);
+        Assert.Equal(HttpStatusCode.NoContent, response.StatusCode);
+        return SetCookies(response).Single(c => c.StartsWith("__Host-pfm=", StringComparison.Ordinal)).Split(';')[0];
+    }
+
+    private static Task<HttpResponseMessage> GetMeRawAsync(HttpClient raw, string authCookie)
+    {
+        var request = new HttpRequestMessage(HttpMethod.Get, "/api/v1/auth/me");
+        request.Headers.Add("Cookie", authCookie);
+        return raw.SendAsync(request);
     }
 
     private static IEnumerable<string> SetCookies(HttpResponseMessage response) =>

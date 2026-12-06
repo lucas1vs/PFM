@@ -50,6 +50,7 @@ Cookie de sessão com ASP.NET Core Identity, pensado para o front web no mesmo d
 - **Cookie `__Host-pfm`:** HttpOnly, Secure, SameSite=Strict, Path=/, sem Domain; sessão de 30 minutos renovada com o uso; sem "lembrar de mim".
 - **CSRF:** todo `POST/PUT/PATCH/DELETE` exige o header `X-CSRF-TOKEN`. O token é ligado ao usuário, então o front deve chamar `GET /csrf` **ao abrir, depois do login e depois do logout**. Sem token válido → `400`.
 - **Senha:** 8 a 128 caracteres, com maiúscula, minúscula, número e caractere especial.
+- **Logout revoga todas as sessões:** troca o `SecurityStamp` do usuário, e o cookie é conferido com o banco a cada requisição (`Authentication:SecurityStampValidationIntervalSeconds`, padrão `0`). Outras abas, outros dispositivos e cookies copiados passam a receber `401`.
 - **Bloqueio:** 5 senhas erradas bloqueiam a conta por 15 minutos (a resposta continua a mesma mensagem genérica).
 - **Limite de requisições por IP** (seção `RateLimiting` do `appsettings.json`): login 5/minuto, cadastro 3/10 minutos → `429`.
 - **Respostas genéricas:** o cliente nunca descobre se um e-mail existe; o motivo real vai para o log, que nunca registra senha nem e-mail (só o Id do usuário ou um hash do e-mail).
@@ -64,7 +65,7 @@ Cookie de sessão com ASP.NET Core Identity, pensado para o front web no mesmo d
   - violação de índice único (nome duplicado) → `409`;
   - demais exceções continuam `500` genérico com `traceId`.
 - **Operações em lote e SQL cru:** não usar `ExecuteUpdate`/`ExecuteDelete`, `FromSql`/`ExecuteSql` nem `IgnoreQueryFilters()` em entidades de usuário na API; cobrir com teste de arquitetura.
-- **Autenticação — próximos passos:** confirmação de e-mail; recuperação e troca de senha; MFA; checagem de senha vazada (ex.: Have I Been Pwned, k-anonymity); revogar a sessão no logout/troca de senha (hoje o cookie é autocontido e continua válido até expirar se alguém o tiver copiado — avaliar `SecurityStamp` com intervalo de validação curto); Forwarded Headers ao publicar atrás de proxy/load balancer (senão o limite por IP enxerga só o IP do proxy).
+- **Autenticação — próximos passos:** confirmação de e-mail; recuperação e troca de senha; MFA; checagem de senha vazada (ex.: Have I Been Pwned, k-anonymity); Forwarded Headers ao publicar atrás de proxy/load balancer (senão o limite por IP enxerga só o IP do proxy).
 - **Banco:** login próprio da aplicação no SQL Server, com permissões mínimas, no lugar do `sa`.
 
 ## Como rodar

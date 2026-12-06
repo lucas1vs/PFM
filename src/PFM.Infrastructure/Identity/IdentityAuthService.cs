@@ -95,7 +95,21 @@ internal sealed class IdentityAuthService(
         return LoginResult.Failed;
     }
 
-    public Task LogoutAsync() => signInManager.SignOutAsync();
+    /// <summary>
+    /// Troca o SecurityStamp antes de sair: todos os cookies já emitidos para este usuário
+    /// (outras abas, outros dispositivos, um cookie copiado) deixam de valer na próxima validação.
+    /// </summary>
+    public async Task LogoutAsync()
+    {
+        var user = await userManager.GetUserAsync(signInManager.Context.User);
+        if (user is not null)
+        {
+            await userManager.UpdateSecurityStampAsync(user);
+            logger.LogInformation("Usuário {UserId} saiu; todas as sessões foram revogadas.", user.Id);
+        }
+
+        await signInManager.SignOutAsync();
+    }
 
     public async Task<UserProfile?> GetProfileAsync(Guid userId, CancellationToken cancellationToken = default)
     {

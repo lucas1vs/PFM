@@ -52,6 +52,13 @@ internal static class AuthenticationSetup
             };
         });
 
+        // Confere o SecurityStamp do cookie com o banco. Com 0 segundos, a cada requisição autenticada:
+        // depois do logout (que troca o stamp), qualquer cookie antigo do usuário passa a dar 401 na hora.
+        // Custo: uma consulta leve por requisição autenticada.
+        var stampIntervalSeconds = configuration.GetValue("Authentication:SecurityStampValidationIntervalSeconds", 0);
+        services.Configure<SecurityStampValidatorOptions>(options =>
+            options.ValidationInterval = TimeSpan.FromSeconds(Math.Max(0, stampIntervalSeconds)));
+
         // Tudo exige usuário autenticado, a menos que o endpoint diga [AllowAnonymous].
         services.AddAuthorizationBuilder()
             .SetFallbackPolicy(new AuthorizationPolicyBuilder().RequireAuthenticatedUser().Build());
