@@ -1,0 +1,39 @@
+# Build e testes a cada push na main e em todo pull request.
+# Os testes de integração sobem SQL Server e Mailpit com Testcontainers: o runner Ubuntu do GitHub já tem Docker.
+# Nenhum segredo é usado: os testes configuram valores de teste (connection string, chave do hash, SMTP).
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build-and-test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      DOTNET_NOLOGO: true
+      DOTNET_CLI_TELEMETRY_OPTOUT: true
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: 11.0.x
+
+      - name: Restore
+        run: dotnet restore PFM.slnx
+
+      - name: Build
+        run: dotnet build PFM.slnx --no-restore --configuration Release
+
+      - name: Test
+        run: dotnet test PFM.slnx --no-build --configuration Release --logger "console;verbosity=normal"
