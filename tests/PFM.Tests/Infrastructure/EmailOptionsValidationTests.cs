@@ -53,6 +53,41 @@ public sealed class EmailOptionsValidationTests
     }
 
     [Theory]
+    [InlineData(null)]
+    [InlineData("")]
+    public void UsuarioSemSenha_EhInvalido(string? password)
+    {
+        var options = Valid();
+        options.Smtp.Username = "usuario-smtp";
+        options.Smtp.Password = password;
+
+        Assert.Contains("Email:Smtp:Password", Validate(options, Environments.Production).FailureMessage);
+    }
+
+    [Fact]
+    public void UsuarioComSenha_OuSemAutenticacao_EhValido()
+    {
+        var withCredentials = Valid();
+        withCredentials.Smtp.Username = "usuario-smtp";
+        withCredentials.Smtp.Password = "senha-de-teste";
+
+        Assert.True(Validate(withCredentials, Environments.Production).Succeeded);
+        Assert.True(Validate(Valid(), Environments.Production).Succeeded); // sem Username nem Password (ex.: Mailpit)
+    }
+
+    [Fact]
+    public void Inicializacao_ComUsuarioSemSenha_NaoSobe()
+    {
+        var ex = Assert.Throws<OptionsValidationException>(() => StartupValidation.Run("Development", new Dictionary<string, string?>
+        {
+            ["Email:Smtp:Username"] = "usuario-smtp",
+            ["Email:Smtp:Password"] = "",
+        }));
+
+        Assert.Contains("Email:Smtp:Password", ex.Message);
+    }
+
+    [Theory]
     [InlineData("Production", false)]
     [InlineData("Staging", false)]
     [InlineData("Development", true)]

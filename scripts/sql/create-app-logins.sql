@@ -11,6 +11,7 @@
             -v DatabaseName="PFM" AppPassword="<senha forte>" MigratorPassword="<outra senha forte>"
 
     (o sqlcmd pede a senha do sa; não a coloque na linha de comando.)
+    As senhas NÃO podem conter aspas simples ('): elas entram dentro de N'...' no CREATE LOGIN.
     O script pode ser rodado de novo: o que já existe é mantido (as senhas não são trocadas).
 */
 :on error exit

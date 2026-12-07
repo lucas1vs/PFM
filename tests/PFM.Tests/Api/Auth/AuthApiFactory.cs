@@ -51,6 +51,7 @@ internal sealed class AuthApiFactory(
 
         // Sem piso de tempo e sem limite por usuário no reenvio, a menos que o teste peça (ver settings).
         builder.UseSetting("Authentication:ResendConfirmationMinimumMilliseconds", "0");
+        builder.UseSetting("Authentication:RegisterMinimumMilliseconds", "0");
         builder.UseSetting("Authentication:CodeResend:MinIntervalSeconds", "0");
         builder.UseSetting("Authentication:CodeResend:MaxPerHour", "1000");
         foreach (var (key, value) in settings ?? new Dictionary<string, string?>())

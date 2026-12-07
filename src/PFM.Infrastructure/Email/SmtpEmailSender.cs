@@ -72,6 +72,11 @@ internal sealed class EmailOptionsValidator(IHostEnvironment environment) : IVal
             errors.Add($"'{section}:Smtp:TimeoutSeconds' deve ser maior que zero.");
         }
 
+        if (!string.IsNullOrWhiteSpace(options.Smtp.Username) && string.IsNullOrEmpty(options.Smtp.Password))
+        {
+            errors.Add($"'{section}:Smtp:Username' foi definido sem '{section}:Smtp:Password'.");
+        }
+
         if (options.Smtp.Security == SecureSocketOptions.None && !environment.IsDevelopment())
         {
             errors.Add($"'{section}:Smtp:Security' = None só é permitido em Development (use StartTls ou SslOnConnect).");

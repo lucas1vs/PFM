@@ -116,6 +116,101 @@ public sealed class CodeResendAndTimingTests(SqlServerFixture database) : IDispo
         Assert.Equal(2, factory.Emails.For(email, CapturingEmailSender.LoginCodePurpose).Count); // só os 2 logins
     }
 
+    // ---------- Cadastro repetido (correção pós-revisão) ----------
+
+    [Fact]
+    public async Task CadastroRepetido_ContaPendente_NaoMandaCodigoAlemDoLimite()
+    {
+        var factory = CreateFactory(RealResendLimits);
+        using var session = Track(factory.CreateSession());
+        var email = ApiSession.NewEmail();
+        await session.RefreshCsrfAsync();
+        (await session.RegisterAsync("Usuário de Teste", email, ApiSession.StrongPassword)).EnsureSuccessStatusCode();
+
+        // Cadastro repetido e reenvio logo depois: nenhum dos dois manda outro código.
+        using var repeated = await session.RegisterAsync("Outro Nome", email, ApiSession.StrongPassword);
+        using var resend = await session.ResendConfirmationAsync(email);
+
+        Assert.Equal(HttpStatusCode.Accepted, repeated.StatusCode);
+        Assert.Equal(HttpStatusCode.Accepted, resend.StatusCode);
+        Assert.Single(factory.Emails.For(email, CapturingEmailSender.ConfirmationPurpose));
+        Assert.Contains(factory.Logs.RenderAll(), l => l.Contains("E-mail do cadastro repetido limitado", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public async Task CadastroRepetido_ContaPendente_NaoContornaOLimiteDoReenvio()
+    {
+        // Antes da correção, cadastrar de novo mandava código sem passar pelo limite: 6 cadastros = 6 e-mails.
+        var factory = CreateFactory(new Dictionary<string, string?>
+        {
+            ["Authentication:CodeResend:MinIntervalSeconds"] = "0",
+            ["Authentication:CodeResend:MaxPerHour"] = "3",
+        });
+        using var session = Track(factory.CreateSession());
+        var email = ApiSession.NewEmail();
+        await session.RefreshCsrfAsync();
+
+        for (var i = 0; i < 6; i++)
+        {
+            Assert.Equal(HttpStatusCode.Accepted, (await session.RegisterAsync("Usuário de Teste", email, ApiSession.StrongPassword)).StatusCode);
+        }
+
+        Assert.Equal(3, factory.Emails.For(email, CapturingEmailSender.ConfirmationPurpose).Count);
+    }
+
+    [Fact]
+    public async Task CadastroRepetido_ContaConfirmada_AvisaODonoNoMaximoDentroDoLimite()
+    {
+        var factory = CreateFactory(RealResendLimits);
+        using var session = Track(factory.CreateSession());
+        var email = await session.RegisterConfirmedAsync();
+
+        for (var i = 0; i < 3; i++)
+        {
+            Assert.Equal(HttpStatusCode.Accepted, (await session.RegisterAsync("Outro Nome", email, ApiSession.StrongPassword)).StatusCode);
+        }
+
+        // Só o primeiro aviso sai; os seguintes ficam dentro dos 60 s.
+        Assert.Single(factory.Emails.For(email, CapturingEmailSender.RegistrationAttemptPurpose));
+        Assert.Single(factory.Emails.For(email, CapturingEmailSender.ConfirmationPurpose)); // o do cadastro original
+    }
+
+    [Fact]
+    public async Task Cadastro_NovoPendenteConfirmadoELimitado_RespondemNoMesmoTempoMinimo()
+    {
+        var factory = CreateFactory(new Dictionary<string, string?>(RealResendLimits)
+        {
+            ["Authentication:RegisterMinimumMilliseconds"] = MinimumMilliseconds.ToString(),
+        });
+        using var session = Track(factory.CreateSession());
+        var pending = ApiSession.NewEmail();
+        await session.RefreshCsrfAsync();
+        (await session.RegisterAsync("Usuário de Teste", pending, ApiSession.StrongPassword)).EnsureSuccessStatusCode();
+        var confirmed = await session.RegisterConfirmedAsync();
+        factory.Emails.SendDelay = TimeSpan.FromMilliseconds(300); // SMTP lento: quem envia demora mais
+
+        var timings = new Dictionary<string, TimeSpan>
+        {
+            ["novo (envia)"] = await TimedRegisterAsync(session, ApiSession.NewEmail()),
+            ["pendente (limitado, não envia)"] = await TimedRegisterAsync(session, pending),
+            ["confirmado (envia aviso)"] = await TimedRegisterAsync(session, confirmed),
+            ["confirmado (limitado, não envia)"] = await TimedRegisterAsync(session, confirmed),
+        };
+
+        var report = string.Join("; ", timings.Select(t => $"{t.Key}: {t.Value.TotalMilliseconds:F0} ms"));
+        Assert.All(timings.Values, t => Assert.True(t >= TimeSpan.FromMilliseconds(MinimumMilliseconds), report));
+        Assert.True(timings.Values.Max() - timings.Values.Min() < TimeSpan.FromMilliseconds(400), report);
+        Assert.Single(factory.Emails.For(confirmed, CapturingEmailSender.RegistrationAttemptPurpose));
+    }
+
+    private static async Task<TimeSpan> TimedRegisterAsync(ApiSession session, string email)
+    {
+        var stopwatch = Stopwatch.StartNew();
+        using var response = await session.RegisterAsync("Usuário de Teste", email, ApiSession.StrongPassword);
+        Assert.Equal(HttpStatusCode.Accepted, response.StatusCode);
+        return stopwatch.Elapsed;
+    }
+
     private static readonly Dictionary<string, string?> RealResendLimits = new()
     {
         ["Authentication:CodeResend:MinIntervalSeconds"] = "60",
