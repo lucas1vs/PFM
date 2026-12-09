@@ -94,6 +94,23 @@ Rode `docker compose up -d` (SQL Server + Mailpit) e a API pelo perfil `https`. 
 4. Pegue um novo token em `GET /csrf` e cole de novo no **Authorize** (o token muda depois do login).
 5. `GET /me` → `200`; `POST /logout` → `204`; `GET /me` → `401`.
 
+## Fontes financeiras
+
+Contas bancárias, carteira, vales etc. do usuário logado. Todas as rotas exigem login; as que alteram dados exigem também o header `X-CSRF-TOKEN`.
+
+| Rota | Resposta |
+|---|---|
+| `GET /api/v1/financial-sources` | `200` com as fontes ativas, em ordem de nome; `?includeArchived=true` inclui as arquivadas |
+| `GET /api/v1/financial-sources/{id}` | `200`; inexistente ou de outro usuário: `404` |
+| `POST /api/v1/financial-sources` | `{ name, type }` → `201` com `Location` e a fonte criada |
+| `PATCH /api/v1/financial-sources/{id}` | `{ name }` → `200` com a fonte atualizada (o tipo não muda) |
+| `POST /api/v1/financial-sources/{id}/archive` | `204`; já arquivada: `422` |
+| `POST /api/v1/financial-sources/{id}/unarchive` | `204`; não arquivada: `422` |
+
+- `type`: `BankAccount`, `Cash`, `MealVoucher` (VR), `FoodVoucher` (VA), `TransportVoucher` (VT) ou `Other`. Definido na criação, não muda.
+- Nome obrigatório, até 100 caracteres (sem espaços nas pontas), único entre as fontes do usuário (inclusive arquivadas), sem diferenciar maiúsculas → `409`.
+- Não há `DELETE`: fontes são arquivadas e podem ser reativadas.
+
 ## Requisitos pendentes (obrigatórios)
 
 - **Casos de uso de categorias:** ao criar ou renomear, recusar nome igual (sem diferenciar maiúsculas) ao de outra categoria visível do mesmo nível e tipo, incluindo as globais. O índice único do banco só garante a unicidade dentro do mesmo dono.
