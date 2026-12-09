@@ -53,19 +53,25 @@ internal sealed class IdentityAuthService(
 
         if (result.Errors.Any(e => DuplicateErrorCodes.Contains(e.Code)))
         {
-            // Mesmo resultado do sucesso, para não revelar que o e-mail já existe. Também manda um e-mail
-            // (como no cadastro novo), para o tempo de resposta não denunciar a diferença.
+            // Mesmo resultado do sucesso, para não revelar que o e-mail já existe. Os e-mails ao dono passam pelo
+            // limite por usuário (senão o cadastro repetido contornaria o limite do reenvio); o tempo de resposta
+            // igual para todos os casos fica no piso do POST /register.
             var existing = await userManager.FindByEmailAsync(email);
             logger.LogInformation("Cadastro com e-mail já existente (hash {EmailHash}).", emailHasher.Hash(email));
             if (existing is not null)
             {
-                if (existing.EmailConfirmed)
+                var purpose = existing.EmailConfirmed ? AuthEmails.RegistrationAttemptPurpose : AuthEmails.ConfirmationPurpose;
+                if (!resendLimiter.TryAcquireResend(existing.Id, purpose))
+                {
+                    logger.LogInformation("E-mail do cadastro repetido limitado para o usuário {UserId} ({Purpose}).", existing.Id, purpose);
+                }
+                else if (existing.EmailConfirmed)
                 {
                     await TrySendAsync(AuthEmails.RegistrationAttempt(existing.Email!, existing.DisplayName), existing.Id, cancellationToken);
                 }
                 else
                 {
-                    await SendConfirmationCodeAsync(existing, cancellationToken);
+                    await SendConfirmationCodeAsync(existing, cancellationToken, alreadyCounted: true);
                 }
             }
 

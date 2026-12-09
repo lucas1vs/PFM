@@ -46,6 +46,8 @@ public sealed class AuthController(IAuthService authService) : ControllerBase
     public async Task<IActionResult> Register(
         RegisterRequest request,
         [FromServices] IValidator<RegisterRequest> validator,
+        [FromServices] IOptions<ResendTimingOptions> timing,
+        [FromServices] TimeProvider timeProvider,
         CancellationToken cancellationToken)
     {
         var validation = await validator.ValidateAsync(request, cancellationToken);
@@ -54,6 +56,7 @@ public sealed class AuthController(IAuthService authService) : ControllerBase
             return ValidationFailed(validation);
         }
 
+        var started = timeProvider.GetTimestamp();
         var result = await authService.RegisterAsync(request, cancellationToken);
         if (!result.Accepted)
         {
@@ -68,7 +71,9 @@ public sealed class AuthController(IAuthService authService) : ControllerBase
             return ValidationProblem(ModelState);
         }
 
-        // Mesma resposta para e-mail novo ou já cadastrado; não faz login automático.
+        // Mesma resposta, no mesmo piso de tempo, para e-mail novo, conta pendente, conta confirmada e envio
+        // limitado (que não espera o SMTP); não faz login automático.
+        await WaitForMinimumAsync(started, timing.Value.RegisterMinimumMilliseconds, timeProvider, cancellationToken);
         return Accepted(new MessageResponse(RegisterAcceptedMessage));
     }
 
@@ -177,14 +182,18 @@ public sealed class AuthController(IAuthService authService) : ControllerBase
         var started = timeProvider.GetTimestamp();
         await authService.ResendConfirmationAsync(request, cancellationToken);
 
-        var remaining = TimeSpan.FromMilliseconds(timing.Value.ResendConfirmationMinimumMilliseconds)
-            - timeProvider.GetElapsedTime(started);
+        await WaitForMinimumAsync(started, timing.Value.ResendConfirmationMinimumMilliseconds, timeProvider, cancellationToken);
+        return Accepted(new MessageResponse(ConfirmationResentMessage));
+    }
+
+    /// <summary>Completa o tempo que falta para a resposta não sair antes do piso (ver <see cref="ResendTimingOptions"/>).</summary>
+    private static async Task WaitForMinimumAsync(long started, int minimumMilliseconds, TimeProvider timeProvider, CancellationToken cancellationToken)
+    {
+        var remaining = TimeSpan.FromMilliseconds(minimumMilliseconds) - timeProvider.GetElapsedTime(started);
         if (remaining > TimeSpan.Zero)
         {
             await Task.Delay(remaining, timeProvider, cancellationToken);
         }
-
-        return Accepted(new MessageResponse(ConfirmationResentMessage));
     }
 
     private ObjectResult InvalidCredentials() =>
