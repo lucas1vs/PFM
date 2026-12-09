@@ -49,7 +49,12 @@ tests/
 - Índice único de outras tabelas (ex.: e-mail em `AspNetUsers` num cadastro simultâneo) continua `500`: o `/register` nunca revela que um e-mail existe. A lista dos índices que viram `409` é conferida por teste contra o modelo do EF Core.
 - `DbUpdateConcurrencyException` → `404` só vale enquanto o `UserId` for o único token de concorrência dessas entidades (a falha só acontece com dono forjado). Se outro token for criado (ex.: versão do registro para edição concorrente), esse caso precisa virar `409`.
 - Enums trafegam como texto no JSON (`"BankAccount"`, `"Expense"`); número não é aceito.
-- A API e a Application não usam operações em lote (`ExecuteUpdate`/`ExecuteDelete`), SQL cru (`FromSql`/`ExecuteSql`/`SqlQuery`) nem `IgnoreQueryFilters()`: isso contornaria o isolamento por usuário. Um teste de arquitetura lê o IL dos dois projetos e falha se alguma dessas chamadas aparecer.
+- Nenhum projeto (Domain, Application, Infrastructure, API) usa operações em lote (`ExecuteUpdate`/`ExecuteDelete`), SQL cru (`FromSql`/`ExecuteSql`/`SqlQuery`) nem `IgnoreQueryFilters()` fora das exceções abaixo: isso contornaria o isolamento por usuário, a proteção de dono e as validações do `SaveChanges`. Um teste de arquitetura lê o IL dos quatro projetos e falha se aparecer uma chamada nova, ou se uma exceção listada deixar de existir. **Exceções ao isolamento** (cada uma com testes próprios):
+  - `AppUserManager.AccessFailedAsync` → `ExecuteUpdateAsync`: contagem atômica de tentativas erradas de login (`AspNetUsers` não tem filtro por usuário).
+  - `AppDbContext.ParentsQuery` → `IgnoreQueryFilters`: validar a hierarquia de categorias só em operação de sistema (seed das globais); para o usuário, o filtro vale.
+
+  Para incluir uma exceção nova: justificativa em `DataAccessArchitectureTests.AllowedExceptions`, testes do comportamento e esta lista.
+
 
 ## Autenticação
 

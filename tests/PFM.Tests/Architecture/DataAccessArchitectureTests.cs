@@ -6,14 +6,15 @@ using PFM.Domain.Categories;
 namespace PFM.Tests.Architecture;
 
 /// <summary>
-/// A API e a Application não podem contornar o isolamento por usuário do AppDbContext:
-/// nada de operações em lote (ExecuteUpdate/ExecuteDelete, que não passam pela proteção de dono do SaveChanges),
-/// SQL cru (FromSql/ExecuteSql/SqlQuery) nem IgnoreQueryFilters.
+/// Nenhum projeto de src pode contornar o isolamento por usuário do AppDbContext sem uma exceção explícita:
+/// nada de operações em lote (ExecuteUpdate/ExecuteDelete, que não passam pela proteção de dono nem pela
+/// validação do SaveChanges), SQL cru (FromSql/ExecuteSql/SqlQuery) nem IgnoreQueryFilters.
 /// <para>
-/// O teste lê o IL de todos os métodos dos dois assemblies (inclusive lambdas e máquinas de estado de async)
-/// e procura chamadas a esses métodos do EF Core. A Infrastructure fica de fora: o AppUserManager usa
-/// ExecuteUpdate de propósito (contagem atômica de tentativas), e o AppDbContext usa IgnoreQueryFilters
-/// só em operação de sistema.
+/// O teste lê o IL de todos os métodos (inclusive lambdas e máquinas de estado de async) do Domain, da
+/// Application, da Infrastructure e da API, e procura chamadas a esses métodos do EF Core. As únicas exceções
+/// estão em <see cref="AllowedExceptions"/>, cada uma com a justificativa e os testes que a cobrem; uma exceção
+/// que deixa de existir também falha, para a lista não ficar obsoleta. As migrations não usam nenhum desses
+/// métodos (<c>MigrationBuilder.Sql</c> não está na lista).
 /// </para>
 /// </summary>
 public sealed class DataAccessArchitectureTests
@@ -28,35 +29,74 @@ public sealed class DataAccessArchitectureTests
         "IgnoreQueryFilters",
     ];
 
-    public static TheoryData<string> Assemblies => new() { "PFM.API", "PFM.Application" };
+    /// <summary>Chamada encontrada: tipo e método como no código-fonte, e o método do EF Core chamado.</summary>
+    public sealed record Call(string Type, string Member, string Called)
+    {
+        public override string ToString() => $"{Type}.{Member} → {Called}";
+    }
+
+    /// <summary>
+    /// Exceções justificadas. Para incluir uma nova: justificativa aqui, testes que cubram o comportamento e a
+    /// seção "Exceções ao isolamento" do README.
+    /// </summary>
+    private static readonly Dictionary<Call, string> AllowedExceptions = new()
+    {
+        // Contagem atômica de tentativas erradas: o UPDATE com SET relativo trava a linha e não perde incremento
+        // em requisições simultâneas. AspNetUsers não tem filtro por usuário nem proteção de dono.
+        // Testes: AuthConcurrencyAndFailureTests (AccessFailed_*, *EmParalelo*).
+        [new("PFM.Infrastructure.Identity.AppUserManager", "AccessFailedAsync", "ExecuteUpdateAsync")] =
+            "contagem atômica de tentativas de login",
+
+        // Validação da hierarquia de categorias no SaveChanges: só em operação de sistema (seed das globais;
+        // BeginSystemOperation é interno) a principal é procurada sem o filtro. Para o usuário, o filtro vale.
+        // Testes: SystemOperationAccessTests, CategoryHierarchyIntegrityTests e CategoryIsolationTests.
+        [new("PFM.Infrastructure.Persistence.AppDbContext", "ParentsQuery", "IgnoreQueryFilters")] =
+            "hierarquia de categorias em operação de sistema",
+    };
+
+    public static TheoryData<string> Assemblies => new() { "PFM.Domain", "PFM.Application", "PFM.Infrastructure", "PFM.API" };
 
     [Theory]
     [MemberData(nameof(Assemblies))]
-    public void ApiEApplication_NaoUsamLoteSqlCruNemIgnoreQueryFilters(string assemblyName)
+    public void NenhumProjeto_UsaLoteSqlCruNemIgnoreQueryFilters_ForaDasExcecoes(string assemblyName)
     {
-        var assembly = Assembly.Load(assemblyName);
+        var violations = FindAll(assemblyName).Where(call => !AllowedExceptions.ContainsKey(call)).ToList();
 
-        var violations = assembly.GetTypes().SelectMany(FindForbiddenCalls).ToList();
-
-        Assert.True(violations.Count == 0, "Chamadas proibidas:\n" + string.Join("\n", violations));
+        Assert.True(violations.Count == 0,
+            "Chamadas proibidas (se for mesmo necessário, justifique em AllowedExceptions):\n" + string.Join("\n", violations));
     }
 
     [Fact]
-    public void Verificador_EncontraAsChamadasProibidas()
+    public void ExcecoesPermitidas_ContinuamExistindo()
+    {
+        var found = new[] { "PFM.Domain", "PFM.Application", "PFM.Infrastructure", "PFM.API" }.SelectMany(FindAll).ToHashSet();
+
+        var stale = AllowedExceptions.Keys.Where(call => !found.Contains(call)).ToList();
+
+        Assert.True(stale.Count == 0, "Exceções que não existem mais (remova da lista e do README):\n" + string.Join("\n", stale));
+    }
+
+    [Fact]
+    public void Verificador_EncontraAsChamadasProibidas_ComTipoEMetodoDoCodigoFonte()
     {
         // Controle positivo: sem isto, um verificador quebrado passaria sempre.
         var violations = WithNestedTypes(typeof(CodeThatBypassesIsolation)).SelectMany(FindForbiddenCalls).ToList();
 
-        Assert.Contains(violations, v => v.Contains("IgnoreQueryFilters", StringComparison.Ordinal));
-        Assert.Contains(violations, v => v.Contains("ExecuteDeleteAsync", StringComparison.Ordinal));
-        Assert.Contains(violations, v => v.Contains("FromSqlRaw", StringComparison.Ordinal));
+        var bypass = typeof(CodeThatBypassesIsolation).FullName!;
+        Assert.Contains(new Call(bypass, "Bypass", "IgnoreQueryFilters"), violations);
+        Assert.Contains(new Call(bypass, "Bypass", "FromSqlRaw"), violations);
+        Assert.Contains(new Call(bypass, "Bypass", "ExecuteDeleteAsync"), violations); // dentro da máquina de estado
+        Assert.Contains(new Call(bypass, "Lambda", "ExecuteSqlRawAsync"), violations); // dentro de uma lambda
     }
+
+    private static IEnumerable<Call> FindAll(string assemblyName) =>
+        Assembly.Load(assemblyName).GetTypes().SelectMany(FindForbiddenCalls).Distinct();
 
     /// <summary>O tipo e os aninhados (o código de um método async fica numa máquina de estado aninhada).</summary>
     private static IEnumerable<Type> WithNestedTypes(Type type) =>
         type.GetNestedTypes(BindingFlags.Public | BindingFlags.NonPublic).SelectMany(WithNestedTypes).Prepend(type);
 
-    private static IEnumerable<string> FindForbiddenCalls(Type type)
+    private static IEnumerable<Call> FindForbiddenCalls(Type type)
     {
         const BindingFlags all = BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance
             | BindingFlags.Static | BindingFlags.DeclaredOnly;
@@ -69,10 +109,30 @@ public sealed class DataAccessArchitectureTests
                 if (ForbiddenMethods.Contains(called.Name)
                     && called.DeclaringType?.Namespace?.StartsWith("Microsoft.EntityFrameworkCore", StringComparison.Ordinal) == true)
                 {
-                    yield return $"{type.FullName}.{method.Name} → {called.DeclaringType.Name}.{called.Name}";
+                    var (owner, member) = SourceMember(type, method);
+                    yield return new Call(owner, member, called.Name);
                 }
             }
         }
+    }
+
+    /// <summary>
+    /// Tipo e método como aparecem no código-fonte: o compilador põe o corpo de um método async em
+    /// <c>Tipo+&lt;Metodo&gt;d__N.MoveNext</c> e uma lambda em <c>Tipo+&lt;&gt;c.&lt;Metodo&gt;b__N_M</c>
+    /// (ou <c>Tipo+&lt;&gt;c__DisplayClass</c>).
+    /// </summary>
+    private static (string Type, string Member) SourceMember(Type type, MethodBase method)
+    {
+        var member = GeneratedFrom(type.Name) ?? GeneratedFrom(method.Name) ?? method.Name;
+        while (type.DeclaringType is not null && type.Name.StartsWith('<'))
+        {
+            type = type.DeclaringType;
+        }
+
+        return (type.FullName!, member);
+
+        static string? GeneratedFrom(string name) =>
+            name.StartsWith('<') && name.IndexOf('>') > 1 ? name[1..name.IndexOf('>')] : null;
     }
 
     /// <summary>Métodos referenciados no IL (call, callvirt, newobj, ldftn...).</summary>
@@ -149,5 +209,8 @@ public sealed class DataAccessArchitectureTests
             _ = context.Set<Category>().FromSqlRaw("SELECT * FROM Categories").ToList();
             await context.Set<Category>().ExecuteDeleteAsync();
         }
+
+        public static Func<Task> Lambda(DbContext context) =>
+            () => context.Database.ExecuteSqlRawAsync("DELETE FROM Categories");
     }
 }
