@@ -157,6 +157,28 @@ public sealed class FinancialSourcesEndpointsTests(SqlServerFixture database) : 
         Assert.False((await ReadAsync(await _alice.Client.GetAsync($"{Route}/{created.Id}"), HttpStatusCode.OK)).IsArchived);
     }
 
+    [Fact]
+    public async Task FonteArquivada_PreservaOHistorico_ContinuaConsultavel_EPodeSerRenomeada()
+    {
+        var created = await CreateAsync(_alice, "Carteira antiga", "Cash");
+        Assert.Equal(HttpStatusCode.NoContent, (await _alice.Client.PostAsync($"{Route}/{created.Id}/archive", null)).StatusCode);
+
+        var archived = await ReadAsync(await _alice.Client.GetAsync($"{Route}/{created.Id}"), HttpStatusCode.OK);
+        var listed = (await ListAsync(_alice, includeArchived: true)).Single(s => s.Id == created.Id);
+
+        // Nada apagado nem alterado além da data de arquivamento.
+        Assert.True(archived.IsArchived);
+        Assert.NotNull(archived.ArchivedAt);
+        Assert.Equal(created with { IsArchived = true, ArchivedAt = archived.ArchivedAt }, archived);
+        Assert.Equal(archived, listed);
+
+        // Renomear a arquivada é permitido (decisão de 09/12) e ela continua arquivada.
+        var renamed = await ReadAsync(await _alice.Client.PatchAsJsonAsync($"{Route}/{created.Id}", new { name = "Carteira 2025" }),
+            HttpStatusCode.OK);
+        Assert.Equal("Carteira 2025", renamed.Name);
+        Assert.True(renamed.IsArchived);
+    }
+
     // ---------- Isolamento entre usuários ----------
 
     [Fact]

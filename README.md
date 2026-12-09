@@ -114,7 +114,8 @@ Contas bancárias, carteira, vales etc. do usuário logado. Todas as rotas exige
 
 - `type`: `BankAccount`, `Cash`, `MealVoucher` (VR), `FoodVoucher` (VA), `TransportVoucher` (VT) ou `Other`. Definido na criação, não muda.
 - Nome obrigatório, até 100 caracteres (sem espaços nas pontas), único entre as fontes do usuário (inclusive arquivadas), sem diferenciar maiúsculas → `409`.
-- Não há `DELETE`: fontes são arquivadas e podem ser reativadas.
+- Não há `DELETE`: fontes são arquivadas e podem ser reativadas. Arquivar preserva o histórico (nada é apagado ou alterado além de `archivedAt`), e a fonte arquivada continua consultável e pode ser renomeada.
+- Fonte arquivada não recebe movimentações novas (`FinancialSource.IsUsableForNewEntries()`, no domínio). As exceções (correções e estornos de lançamentos existentes, decididas em 05/12) ficam para o módulo de movimentações.
 
 ## Categorias
 

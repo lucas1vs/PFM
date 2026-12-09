@@ -200,4 +200,33 @@ public sealed class FinancialSourceTests
 
         Assert.Empty(publicSetters);
     }
+
+    [Fact]
+    public void IsUsableForNewEntries_FonteAtiva_EhUtilizavel()
+    {
+        Assert.True(CreateValid().IsUsableForNewEntries());
+    }
+
+    [Fact]
+    public void IsUsableForNewEntries_FonteArquivada_NaoEhUtilizavel_EPreservaOsDados()
+    {
+        var source = CreateValid();
+
+        source.Archive(Now);
+
+        Assert.False(source.IsUsableForNewEntries());
+        Assert.Equal("Nubank", source.Name);
+        Assert.Equal(FinancialSourceType.BankAccount, source.Type);
+    }
+
+    [Fact]
+    public void IsUsableForNewEntries_FonteReativada_VoltaASerUtilizavel()
+    {
+        var source = CreateValid();
+        source.Archive(Now);
+
+        source.Unarchive();
+
+        Assert.True(source.IsUsableForNewEntries());
+    }
 }

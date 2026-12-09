@@ -43,6 +43,13 @@ public sealed class FinancialSource : Entity, IUserOwned
             Guard.DefinedEnum(type, "Tipo de fonte"),
             createdAt);
 
+    /// <summary>
+    /// Indica se a fonte pode receber novas movimentações comuns: só se estiver ativa. Arquivar preserva o
+    /// histórico (nada é apagado); as exceções para a fonte arquivada (correções e estornos de lançamentos já
+    /// existentes, decididas em 05/12) serão tratadas no módulo de movimentações.
+    /// </summary>
+    public bool IsUsableForNewEntries() => !IsArchived;
+
     public void Rename(string name) => Name = Guard.Name(name, NameMaxLength);
 
     public void Archive(DateTimeOffset archivedAt)
