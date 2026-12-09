@@ -10,9 +10,8 @@ namespace PFM.Domain.Categories;
 /// <item>No máximo dois níveis: categoria principal e subcategoria. A subcategoria herda o tipo da principal.</item>
 /// </list>
 /// <para>
-/// REQUISITO PENDENTE OBRIGATÓRIO (casos de uso de categorias, Application): ao criar ou renomear,
-/// recusar nome igual (sem diferenciar maiúsculas) ao de outra categoria visível do mesmo nível e tipo,
-/// incluindo as globais. O índice único do banco só garante a unicidade dentro do mesmo dono.
+/// Nome único entre as categorias visíveis do mesmo nível e tipo, incluindo as globais: garantido pelo
+/// <c>CategoryService</c> (Application). O índice único do banco só garante a unicidade dentro do mesmo dono.
 /// </para>
 /// </summary>
 public sealed class Category : Entity, IUserOwned

@@ -111,9 +111,28 @@ Contas bancárias, carteira, vales etc. do usuário logado. Todas as rotas exige
 - Nome obrigatório, até 100 caracteres (sem espaços nas pontas), único entre as fontes do usuário (inclusive arquivadas), sem diferenciar maiúsculas → `409`.
 - Não há `DELETE`: fontes são arquivadas e podem ser reativadas.
 
+## Categorias
+
+Categorias de receita (`Income`) e despesa (`Expense`), em no máximo dois níveis (principal e subcategoria). O usuário vê as próprias e as **globais** (padrão do sistema, `isGlobal: true`, somente leitura). Todas as rotas exigem login; as que alteram dados exigem também o header `X-CSRF-TOKEN`.
+
+| Rota | Resposta |
+|---|---|
+| `GET /api/v1/categories` | `200` com a árvore: principais (do usuário e globais) com as subcategorias do usuário em `subcategories`, em ordem de nome; `?kind=Income\|Expense` filtra; `?includeArchived=true` inclui as arquivadas |
+| `GET /api/v1/categories/{id}` | `200` (principal com as subcategorias); inexistente ou de outro usuário: `404` |
+| `POST /api/v1/categories` | principal: `{ name, kind }`; subcategoria: `{ name, parentId }` (`kind` opcional) → `201` com `Location` |
+| `PATCH /api/v1/categories/{id}` | `{ name }` → `200` com a categoria atualizada |
+| `POST /api/v1/categories/{id}/archive` | `204`; já arquivada: `422` |
+| `POST /api/v1/categories/{id}/unarchive` | `204`; não arquivada: `422` |
+
+- **Subcategoria:** a principal pode ser do usuário ou global; herda o tipo da principal (`kind` diferente → `400`); principal arquivada ou terceiro nível → `422`.
+- **Globais:** renomear, arquivar ou reativar → `403`. Elas aceitam subcategorias do usuário.
+- **Nome único** (até 100 caracteres, sem diferenciar maiúsculas, inclusive arquivadas) → `409`:
+  - principal: entre as principais do mesmo tipo do usuário **e as globais** (ex.: criar "alimentação" de despesa);
+  - subcategoria: entre as irmãs na mesma principal.
+- Tipo e principal não mudam depois da criação. Não há `DELETE`: categorias são arquivadas. Arquivar uma principal esconde as subcategorias dela da listagem padrão (sem alterá-las).
+
 ## Requisitos pendentes (obrigatórios)
 
-- **Casos de uso de categorias:** ao criar ou renomear, recusar nome igual (sem diferenciar maiúsculas) ao de outra categoria visível do mesmo nível e tipo, incluindo as globais. O índice único do banco só garante a unicidade dentro do mesmo dono.
 - **Autenticação — próximos passos:** recuperação e troca de senha; MFA por app autenticador (opcional, além do código por e-mail); serviço de e-mail de produção; envio de e-mail em segundo plano (hoje o envio acontece durante a requisição, e o tempo de resposta pode variar); checagem de senha vazada (ex.: Have I Been Pwned, k-anonymity); Data Protection de produção (chaves em volume persistente e protegidas por certificado, ver "Publicação"); cache distribuído para o limite de reenvio se houver mais de uma instância.
 - **Banco:** criar os logins `pfm_app` e `pfm_migrator` (script em `scripts/sql`) e trocar a connection string da API para o `pfm_app`.
 
@@ -171,7 +190,7 @@ Em Development nada disso é exigido; fora dele a API **não sobe** se faltar al
 - [x] Estrutura da solução
 - [x] SQL Server no Docker
 - [x] Autenticação (cookie + Identity)
-- [ ] Fontes financeiras e categorias
+- [x] Fontes financeiras e categorias
 - [ ] Receitas, despesas e transferências
 - [ ] Saldo e resumo mensal
 - [ ] Cartão de crédito e fatura

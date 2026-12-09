@@ -1,5 +1,6 @@
 using FluentValidation;
 using Microsoft.Extensions.DependencyInjection;
+using PFM.Application.Categories;
 using PFM.Application.FinancialSources;
 
 namespace PFM.Application;
@@ -10,6 +11,7 @@ public static class DependencyInjection
     {
         services.AddValidatorsFromAssembly(typeof(DependencyInjection).Assembly, includeInternalTypes: true);
         services.AddScoped<FinancialSourceService>();
+        services.AddScoped<CategoryService>();
 
         return services;
     }
