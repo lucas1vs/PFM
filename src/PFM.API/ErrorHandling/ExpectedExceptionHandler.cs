@@ -1,0 +1,102 @@
+using FluentValidation;
+using Microsoft.AspNetCore.Diagnostics;
+using Microsoft.AspNetCore.Mvc;
+using Microsoft.Data.SqlClient;
+using Microsoft.EntityFrameworkCore;
+using PFM.Application.Common.Errors;
+using PFM.Domain.Common;
+using PFM.Infrastructure.Persistence;
+
+namespace PFM.API.ErrorHandling;
+
+/// <summary>
+/// Erros esperados viram respostas HTTP próprias; roda antes do <see cref="GlobalExceptionHandler"/> (500 genérico).
+/// <list type="bullet">
+/// <item><see cref="ValidationException"/> (FluentValidation) → 400 com os erros por campo;</item>
+/// <item><see cref="ForbiddenOperationException"/> (ex.: alterar categoria global) → 403;</item>
+/// <item><see cref="NotFoundException"/>, <see cref="OwnershipViolationException"/> e
+/// <see cref="DbUpdateConcurrencyException"/> (dono forjado) → 404, sem revelar que o registro existe;</item>
+/// <item><see cref="DuplicateNameException"/> e violação (2601/2627) de um dos índices únicos de nome de
+/// <c>FinancialSources</c> e <c>Categories</c> → 409. Índice único de outras tabelas (ex.: e-mail em AspNetUsers
+/// num cadastro simultâneo) continua 500: o /register nunca pode revelar que o e-mail existe;</item>
+/// <item><see cref="DomainException"/> (regra de negócio) → 422 com a mensagem da regra.</item>
+/// </list>
+/// Nenhuma resposta leva detalhes internos (tipo da exceção, pilha, SQL).
+/// </summary>
+internal sealed class ExpectedExceptionHandler(
+    IProblemDetailsService problemDetailsService,
+    ILogger<ExpectedExceptionHandler> logger) : IExceptionHandler
+{
+    public const string NotFoundTitle = "Registro não encontrado.";
+    public const string DuplicateNameTitle = "Já existe um registro com esse nome.";
+    public const string ValidationTitle = "Dados inválidos.";
+    public const string ForbiddenTitle = "Operação não permitida.";
+    public const string BusinessRuleTitle = "Operação não permitida pela regra de negócio.";
+
+    /// <summary>Erros do SQL Server para chave duplicada: 2601 (índice único) e 2627 (constraint UNIQUE/PK).</summary>
+    private static readonly int[] UniqueViolationNumbers = [2601, 2627];
+
+    /// <summary>
+    /// Índices únicos de nome que viram 409. Precisam bater com o modelo do EF Core
+    /// (conferido por teste: <c>UniqueViolationDetectionTests</c>).
+    /// </summary>
+    public static readonly IReadOnlySet<string> DuplicateNameIndexes = new HashSet<string>(StringComparer.Ordinal)
+    {
+        "IX_FinancialSources_UserId_Name",
+        "IX_Categories_UserId_ParentId_Kind_Name",
+    };
+
+    public async ValueTask<bool> TryHandleAsync(HttpContext httpContext, Exception exception, CancellationToken cancellationToken)
+    {
+        var problem = Classify(exception);
+        if (problem is null)
+        {
+            return false;
+        }
+
+        // Tentativa de mexer no registro de outro usuário merece aviso; o resto é fluxo normal.
+        var level = exception is OwnershipViolationException or DbUpdateConcurrencyException ? LogLevel.Warning : LogLevel.Information;
+        logger.Log(level, "Erro esperado {ExceptionType} em {Method} {Path} → {StatusCode}.",
+            exception.GetType().Name, httpContext.Request.Method, httpContext.Request.Path, problem.Status);
+
+        httpContext.Response.StatusCode = problem.Status!.Value;
+        return await problemDetailsService.TryWriteAsync(new ProblemDetailsContext
+        {
+            HttpContext = httpContext,
+            ProblemDetails = problem,
+            Exception = exception,
+        });
+    }
+
+    /// <summary>ProblemDetails do erro esperado, ou <c>null</c> se a exceção não é um erro esperado (vai para o 500).</summary>
+    public static ProblemDetails? Classify(Exception exception) => exception switch
+    {
+        ValidationException validation => new ValidationProblemDetails(validation.Errors
+            .GroupBy(error => error.PropertyName)
+            .ToDictionary(group => group.Key, group => group.Select(error => error.ErrorMessage).ToArray()))
+        {
+            Status = StatusCodes.Status400BadRequest,
+            Title = ValidationTitle,
+        },
+        ForbiddenOperationException => Problem(StatusCodes.Status403Forbidden, ForbiddenTitle, exception.Message),
+        NotFoundException or OwnershipViolationException or DbUpdateConcurrencyException =>
+            Problem(StatusCodes.Status404NotFound, NotFoundTitle, detail: null),
+        DuplicateNameException => Problem(StatusCodes.Status409Conflict, DuplicateNameTitle, exception.Message),
+        DbUpdateException update when IsDuplicateNameViolation(update) =>
+            Problem(StatusCodes.Status409Conflict, DuplicateNameTitle, detail: null),
+        DomainException => Problem(StatusCodes.Status422UnprocessableEntity, BusinessRuleTitle, exception.Message),
+        _ => null,
+    };
+
+    /// <summary>
+    /// Chave duplicada (2601/2627) em um dos <see cref="DuplicateNameIndexes"/>. O nome do índice vem entre aspas
+    /// simples na mensagem do SQL Server (ex.: "... with unique index 'IX_...'").
+    /// </summary>
+    public static bool IsDuplicateNameViolation(DbUpdateException exception) =>
+        exception.InnerException is SqlException sql
+        && UniqueViolationNumbers.Contains(sql.Number)
+        && DuplicateNameIndexes.Any(index => sql.Message.Contains($"'{index}'", StringComparison.Ordinal));
+
+    private static ProblemDetails Problem(int status, string title, string? detail) =>
+        new() { Status = status, Title = title, Detail = detail };
+}

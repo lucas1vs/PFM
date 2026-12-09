@@ -34,6 +34,23 @@ tests/
 - Ids `Guid` e filtro global por usuário para evitar acesso a dados de terceiros (BOLA/IDOR).
 - Fontes e categorias são arquivadas, nunca apagadas; lançamentos são cancelados ou estornados.
 
+## Erros e formato da API
+
+- Respostas de erro em `application/problem+json` (ProblemDetails), sem detalhes internos (tipo da exceção, pilha, SQL):
+
+  | Situação | Status |
+  |---|---|
+  | dados inválidos (FluentValidation; ou corpo que não é JSON válido, tipo errado, enum inexistente) | `400` com os erros por campo, em português |
+  | operação não permitida sobre um registro visível (ex.: alterar categoria global) | `403` |
+  | registro inexistente ou de outro usuário (inclusive dono forjado: `OwnershipViolationException` ou `DbUpdateConcurrencyException`) | `404`, sem revelar qual dos dois |
+  | nome duplicado (checagem do caso de uso, ou erro 2601/2627 nos índices únicos de nome de `FinancialSources` e `Categories`) | `409` |
+  | regra de negócio (ex.: arquivar o que já está arquivado) | `422` com a mensagem da regra |
+  | qualquer outro erro | `500` genérico com `traceId` |
+- Índice único de outras tabelas (ex.: e-mail em `AspNetUsers` num cadastro simultâneo) continua `500`: o `/register` nunca revela que um e-mail existe. A lista dos índices que viram `409` é conferida por teste contra o modelo do EF Core.
+- `DbUpdateConcurrencyException` → `404` só vale enquanto o `UserId` for o único token de concorrência dessas entidades (a falha só acontece com dono forjado). Se outro token for criado (ex.: versão do registro para edição concorrente), esse caso precisa virar `409`.
+- Enums trafegam como texto no JSON (`"BankAccount"`, `"Expense"`); número não é aceito.
+- A API e a Application não usam operações em lote (`ExecuteUpdate`/`ExecuteDelete`), SQL cru (`FromSql`/`ExecuteSql`/`SqlQuery`) nem `IgnoreQueryFilters()`: isso contornaria o isolamento por usuário. Um teste de arquitetura lê o IL dos dois projetos e falha se alguma dessas chamadas aparecer.
+
 ## Autenticação
 
 Cookie de sessão com ASP.NET Core Identity, pensado para o front web no mesmo domínio (sem JWT), com e-mail confirmado e código por e-mail no login.
@@ -80,13 +97,6 @@ Rode `docker compose up -d` (SQL Server + Mailpit) e a API pelo perfil `https`. 
 ## Requisitos pendentes (obrigatórios)
 
 - **Casos de uso de categorias:** ao criar ou renomear, recusar nome igual (sem diferenciar maiúsculas) ao de outra categoria visível do mesmo nível e tipo, incluindo as globais. O índice único do banco só garante a unicidade dentro do mesmo dono.
-- **Respostas HTTP para erros esperados:** hoje toda exceção não tratada vira `500` genérico (sem vazar detalhes). Junto com os casos de uso, classificar os erros esperados:
-  - `ValidationException` (FluentValidation) → `400` com os erros por campo;
-  - `DomainException` → `400`/`422` com a mensagem da regra;
-  - `OwnershipViolationException` e `DbUpdateConcurrencyException` vinda do dono forjado → `404` (não revelar que o registro existe);
-  - violação de índice único (nome duplicado) → `409`;
-  - demais exceções continuam `500` genérico com `traceId`.
-- **Operações em lote e SQL cru:** não usar `ExecuteUpdate`/`ExecuteDelete`, `FromSql`/`ExecuteSql` nem `IgnoreQueryFilters()` em entidades de usuário na API; cobrir com teste de arquitetura.
 - **Autenticação — próximos passos:** recuperação e troca de senha; MFA por app autenticador (opcional, além do código por e-mail); serviço de e-mail de produção; envio de e-mail em segundo plano (hoje o envio acontece durante a requisição, e o tempo de resposta pode variar); checagem de senha vazada (ex.: Have I Been Pwned, k-anonymity); Data Protection de produção (chaves em volume persistente e protegidas por certificado, ver "Publicação"); cache distribuído para o limite de reenvio se houver mais de uma instância.
 - **Banco:** criar os logins `pfm_app` e `pfm_migrator` (script em `scripts/sql`) e trocar a connection string da API para o `pfm_app`.
 
@@ -148,4 +158,4 @@ Em Development nada disso é exigido; fora dele a API **não sobe** se faltar al
 - [ ] Receitas, despesas e transferências
 - [ ] Saldo e resumo mensal
 - [ ] Cartão de crédito e fatura
-- [ ] CI com GitHub Actions
+- [x] CI com GitHub Actions

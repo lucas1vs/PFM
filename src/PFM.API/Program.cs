@@ -1,3 +1,4 @@
+using System.Text.Json.Serialization;
 using PFM.API.Auth;
 using PFM.API.ErrorHandling;
 using PFM.API.Hosting;
@@ -27,8 +28,15 @@ try
 
         // A validação (com mensagens em português) fica no FluentValidation, não no "required" implícito do MVC.
         options.SuppressImplicitRequiredAttributeForNonNullableReferenceTypes = true;
-    });
+    }).AddJsonOptions(options =>
+        // Enums como texto no JSON ("BankAccount", "Expense"), nas respostas e nas requisições; número não é aceito.
+        options.JsonSerializerOptions.Converters.Add(new JsonStringEnumConverter(allowIntegerValues: false)))
+        .ConfigureApiBehaviorOptions(options =>
+            // 400 automático (JSON malformado, tipo errado, enum inexistente) em português, sem detalhes do parser.
+            options.InvalidModelStateResponseFactory = InvalidModelStateResponse.Create);
     builder.Services.AddProblemDetails();
+    // Ordem importa: os erros esperados (400/403/404/409/422) antes do 500 genérico.
+    builder.Services.AddExceptionHandler<ExpectedExceptionHandler>();
     builder.Services.AddExceptionHandler<GlobalExceptionHandler>();
     builder.Services.AddOpenApi(options => options.AddDocumentTransformer<CsrfOpenApiTransformer>());
 
