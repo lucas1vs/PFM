@@ -2,6 +2,7 @@ using System.Text.Json.Serialization;
 using PFM.API.Auth;
 using PFM.API.ErrorHandling;
 using PFM.API.Hosting;
+using PFM.API.ModelBinding;
 using PFM.Application;
 using PFM.Infrastructure;
 using Scalar.AspNetCore;
@@ -25,6 +26,9 @@ try
     {
         // CSRF em todo método inseguro (POST/PUT/PATCH/DELETE), inclusive login e cadastro.
         options.Filters.Add<AntiforgeryValidationFilter>();
+
+        // Enums na query e na rota só como texto, como no JSON (número dá 400).
+        options.ModelBinderProviders.Insert(0, new TextEnumModelBinderProvider());
 
         // A validação (com mensagens em português) fica no FluentValidation, não no "required" implícito do MVC.
         options.SuppressImplicitRequiredAttributeForNonNullableReferenceTypes = true;

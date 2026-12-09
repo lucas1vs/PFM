@@ -77,6 +77,60 @@ public sealed class CategoriesEndpointsTests(SqlServerFixture database) : IAsync
         Assert.Equal(["Aluguel recebido", "Bolsa de estudos"], mine);
     }
 
+    [Theory]
+    [InlineData("expense")]
+    [InlineData("EXPENSE")]
+    public async Task FiltroPorTipo_AceitaONomeSemDiferenciarMaiusculas(string kind)
+    {
+        var expense = await ListAsync(_alice, $"?kind={kind}");
+
+        Assert.Contains(expense, c => c.Id == Alimentacao);
+        Assert.All(expense, c => Assert.Equal(CategoryKind.Expense, c.Kind));
+    }
+
+    [Theory]
+    [InlineData("2")]
+    [InlineData("-1")]
+    [InlineData("Income,Expense")]
+    [InlineData("Investment")]
+    public async Task FiltroPorTipo_NumeroOuValorInexistente_Da400(string kind)
+    {
+        using var response = await _alice.Client.GetAsync($"{Route}?kind={Uri.EscapeDataString(kind)}");
+        using var json = await ProblemAsync(response, HttpStatusCode.BadRequest);
+
+        Assert.Equal(InvalidModelStateResponse.InvalidValueMessage, json.RootElement.GetProperty("errors").GetProperty("kind")[0].GetString());
+    }
+
+    [Fact]
+    public async Task ArquivarPrincipal_NaoArquivaNemApagaAsSubcategorias_EReativarSubcategoriaContinuaPermitido()
+    {
+        var principal = await CreateAsync(_alice, new { name = "Carro", kind = "Expense" });
+        var combustivel = await CreateAsync(_alice, new { name = "Combustível", parentId = principal.Id });
+        var seguro = await CreateAsync(_alice, new { name = "Seguro", parentId = principal.Id });
+        await PostAsync(_alice, $"{Route}/{seguro.Id}/archive", HttpStatusCode.NoContent);
+
+        await PostAsync(_alice, $"{Route}/{principal.Id}/archive", HttpStatusCode.NoContent);
+
+        // A subcategoria ativa continua ativa e consultável (o domínio a torna inutilizável enquanto a principal
+        // estiver arquivada: CategoryTests.IsUsableForNewEntries_*).
+        var fetched = await ReadAsync(await _alice.Client.GetAsync($"{Route}/{combustivel.Id}"), HttpStatusCode.OK);
+        Assert.False(fetched.IsArchived);
+        Assert.Equal(principal.Id, fetched.ParentId);
+
+        // Reativar subcategoria com a principal arquivada é permitido (decisão de 09/12).
+        await PostAsync(_alice, $"{Route}/{seguro.Id}/unarchive", HttpStatusCode.NoContent);
+
+        var tree = await ListAsync(_alice, "?includeArchived=true");
+        var archivedPrincipal = tree.Single(c => c.Id == principal.Id);
+        Assert.True(archivedPrincipal.IsArchived);
+        Assert.Equal(["Combustível", "Seguro"], archivedPrincipal.Subcategories.Select(s => s.Name));
+        Assert.All(archivedPrincipal.Subcategories, s => Assert.False(s.IsArchived));
+
+        // Reativar a principal devolve tudo à listagem padrão.
+        await PostAsync(_alice, $"{Route}/{principal.Id}/unarchive", HttpStatusCode.NoContent);
+        Assert.Equal(2, (await ListAsync(_alice)).Single(c => c.Id == principal.Id).Subcategories.Count);
+    }
+
     [Fact]
     public async Task Listar_EscondeArquivadas_SemIncludeArchived_InclusiveSubsDePrincipalArquivada()
     {
