@@ -1,0 +1,65 @@
+# CI do PFM: compila e roda TODOS os testes (unidade + integração com Testcontainers)
+# em todo pull request e em todo push na main.
+# Os runners ubuntu do GitHub já têm Docker, então o Testcontainers sobe o SQL Server e o Mailpit
+# de verdade, como no PC de desenvolvimento. Nenhum segredo é necessário: os testes usam valores fictícios.
+name: CI
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+# Menor privilégio: o workflow só lê o código.
+permissions:
+  contents: read
+
+# Um push novo no mesmo PR cancela a execução anterior.
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build-and-test:
+    name: Build e testes
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+
+    env:
+      DOTNET_NOLOGO: true
+      DOTNET_CLI_TELEMETRY_OPTOUT: true
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - name: Instalar .NET 11
+        uses: actions/setup-dotnet@v6
+        with:
+          dotnet-version: '11.0.x'
+
+      - name: Restore
+        run: dotnet restore PFM.slnx
+
+      - name: Build (avisos viram erro)
+        run: dotnet build PFM.slnx --configuration Release --no-restore -warnaserror
+
+      - name: Testes (unidade + integração com Testcontainers)
+        run: >
+          dotnet test PFM.slnx
+          --configuration Release
+          --no-build
+          --logger "trx;LogFilePrefix=resultado"
+          --logger "console;verbosity=normal"
+          --results-directory TestResults
+
+      - name: Publicar resultados dos testes
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: resultados-dos-testes
+          path: TestResults/**/*.trx
+          if-no-files-found: warn
+          retention-days: 14
