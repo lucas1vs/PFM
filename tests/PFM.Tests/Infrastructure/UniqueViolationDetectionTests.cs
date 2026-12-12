@@ -39,6 +39,43 @@ public sealed class UniqueViolationDetectionTests(SqlServerFixture database)
     }
 
     [Fact]
+    public async Task FonteArquivada_NaoOcupaONome_NoIndiceFiltrado()
+    {
+        // Etapa 0 (12/12): o índice único só vale entre as fontes ativas.
+        var userId = await database.CreateUserAsync();
+        var archived = FinancialSource.Create(userId, "Inter", FinancialSourceType.BankAccount, DateTimeOffset.UtcNow);
+        archived.Archive(DateTimeOffset.UtcNow);
+        var archivedToo = FinancialSource.Create(userId, "INTER", FinancialSourceType.BankAccount, DateTimeOffset.UtcNow);
+        archivedToo.Archive(DateTimeOffset.UtcNow);
+        await database.SaveAsync(userId, archived);
+        await database.SaveAsync(userId, archivedToo);
+
+        // Uma ativa com o mesmo nome entra; uma segunda ativa, não.
+        await database.SaveAsync(userId, FinancialSource.Create(userId, "inter", FinancialSourceType.BankAccount, DateTimeOffset.UtcNow));
+        var ex = await Assert.ThrowsAsync<DbUpdateException>(() =>
+            database.SaveAsync(userId, FinancialSource.Create(userId, "Inter", FinancialSourceType.Cash, DateTimeOffset.UtcNow)));
+
+        Assert.True(ExpectedExceptionHandler.IsDuplicateNameViolation(ex));
+    }
+
+    [Fact]
+    public async Task ReativarFonteComNomeDeOutraAtiva_OBancoRecusa_MesmoSemOServico()
+    {
+        var userId = await database.CreateUserAsync();
+        var archived = FinancialSource.Create(userId, "Caixa", FinancialSourceType.BankAccount, DateTimeOffset.UtcNow);
+        archived.Archive(DateTimeOffset.UtcNow);
+        await database.SaveAsync(userId, archived);
+        await database.SaveAsync(userId, FinancialSource.Create(userId, "caixa", FinancialSourceType.BankAccount, DateTimeOffset.UtcNow));
+
+        await using var context = database.CreateContext(userId);
+        var tracked = await context.FinancialSources.SingleAsync(s => s.Id == archived.Id);
+        tracked.Unarchive();
+
+        var ex = await Assert.ThrowsAsync<DbUpdateException>(() => context.SaveChangesAsync());
+        Assert.True(ExpectedExceptionHandler.IsDuplicateNameViolation(ex));
+    }
+
+    [Fact]
     public async Task IndiceUnicoDoAspNetUsers_NaoVira409_EVaiParaO500()
     {
         // Cadastro simultâneo do mesmo e-mail: o índice único do Identity (UserNameIndex) recusa o segundo.

@@ -19,7 +19,8 @@ public sealed class FinancialSourceService(
     IValidator<CreateFinancialSourceRequest> createValidator,
     IValidator<RenameFinancialSourceRequest> renameValidator)
 {
-    public const string DuplicateNameMessage = "Já existe uma fonte financeira com esse nome.";
+    public const string DuplicateNameMessage = "Já existe uma fonte financeira ativa com esse nome.";
+    public const string UnarchiveNameTakenMessage = "Já existe uma fonte financeira ativa com esse nome. Renomeie esta fonte antes de reativá-la.";
 
     /// <summary>Fontes do usuário em ordem de nome; as arquivadas só com <paramref name="includeArchived"/>.</summary>
     public async Task<IReadOnlyList<FinancialSourceResponse>> ListAsync(bool includeArchived, CancellationToken cancellationToken = default)
@@ -42,21 +43,24 @@ public sealed class FinancialSourceService(
         await createValidator.ValidateAndThrowAsync(request, cancellationToken);
 
         var source = FinancialSource.Create(UserId(), request.Name!, request.Type!.Value, timeProvider.GetUtcNow());
-        await EnsureNameIsFreeAsync(source.Name, exceptId: null, cancellationToken);
+        await EnsureNameIsFreeAsync(source.Name, exceptId: null, DuplicateNameMessage, cancellationToken);
 
         db.FinancialSources.Add(source);
         await db.SaveChangesAsync(cancellationToken);
         return FinancialSourceResponse.From(source);
     }
 
-    /// <summary>Só o nome muda; o tipo é imutável.</summary>
+    /// <summary>Só o nome muda; o tipo é imutável. Fonte arquivada pode repetir o nome de outra (não está ativa).</summary>
     public async Task<FinancialSourceResponse> RenameAsync(Guid id, RenameFinancialSourceRequest request, CancellationToken cancellationToken = default)
     {
         await renameValidator.ValidateAndThrowAsync(request, cancellationToken);
 
         var source = await FindAsync(id, cancellationToken);
         source.Rename(request.Name!);
-        await EnsureNameIsFreeAsync(source.Name, exceptId: source.Id, cancellationToken);
+        if (!source.IsArchived)
+        {
+            await EnsureNameIsFreeAsync(source.Name, exceptId: source.Id, DuplicateNameMessage, cancellationToken);
+        }
 
         await db.SaveChangesAsync(cancellationToken);
         return FinancialSourceResponse.From(source);
@@ -69,10 +73,12 @@ public sealed class FinancialSourceService(
         await db.SaveChangesAsync(cancellationToken);
     }
 
+    /// <summary>Reativar exige que o nome esteja livre entre as ativas (409 se outra fonte ativa já o usa).</summary>
     public async Task UnarchiveAsync(Guid id, CancellationToken cancellationToken = default)
     {
         var source = await FindAsync(id, cancellationToken);
         source.Unarchive();
+        await EnsureNameIsFreeAsync(source.Name, exceptId: source.Id, UnarchiveNameTakenMessage, cancellationToken);
         await db.SaveChangesAsync(cancellationToken);
     }
 
@@ -83,14 +89,15 @@ public sealed class FinancialSourceService(
     }
 
     /// <summary>
-    /// Nome único entre as fontes do usuário (inclusive arquivadas), sem diferenciar maiúsculas: a coluna usa
-    /// collation que não diferencia. Duas requisições simultâneas são barradas pelo índice único (também 409).
+    /// Nome único entre as fontes ATIVAS do usuário, sem diferenciar maiúsculas (a coluna usa collation que não
+    /// diferencia). Arquivadas não contam. Duas requisições simultâneas são barradas pelo índice único filtrado
+    /// (também 409).
     /// </summary>
-    private async Task EnsureNameIsFreeAsync(string name, Guid? exceptId, CancellationToken cancellationToken)
+    private async Task EnsureNameIsFreeAsync(string name, Guid? exceptId, string message, CancellationToken cancellationToken)
     {
-        if (await db.FinancialSources.AnyAsync(source => source.Name == name && source.Id != exceptId, cancellationToken))
+        if (await db.FinancialSources.AnyAsync(source => source.ArchivedAt == null && source.Name == name && source.Id != exceptId, cancellationToken))
         {
-            throw new DuplicateNameException(DuplicateNameMessage);
+            throw new DuplicateNameException(message);
         }
     }
 

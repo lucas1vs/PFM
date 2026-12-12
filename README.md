@@ -110,10 +110,10 @@ Contas bancárias, carteira, vales etc. do usuário logado. Todas as rotas exige
 | `POST /api/v1/financial-sources` | `{ name, type }` → `201` com `Location` e a fonte criada |
 | `PATCH /api/v1/financial-sources/{id}` | `{ name }` → `200` com a fonte atualizada (o tipo não muda) |
 | `POST /api/v1/financial-sources/{id}/archive` | `204`; já arquivada: `422` |
-| `POST /api/v1/financial-sources/{id}/unarchive` | `204`; não arquivada: `422` |
+| `POST /api/v1/financial-sources/{id}/unarchive` | `204`; não arquivada: `422`; nome em uso por outra fonte ativa: `409` |
 
 - `type`: `BankAccount`, `Cash`, `MealVoucher` (VR), `FoodVoucher` (VA), `TransportVoucher` (VT) ou `Other`. Definido na criação, não muda.
-- Nome obrigatório, até 100 caracteres (sem espaços nas pontas), único entre as fontes do usuário (inclusive arquivadas), sem diferenciar maiúsculas → `409`.
+- Nome obrigatório, até 100 caracteres (sem espaços nas pontas), único entre as fontes **ativas** do usuário, sem diferenciar maiúsculas → `409`. Arquivar libera o nome: uma fonte nova pode usá-lo, e reativar a antiga com o nome em uso por outra ativa dá `409` (renomeie antes). O índice único do banco é filtrado (`ArchivedAt IS NULL`) e segura também requisições simultâneas.
 - Não há `DELETE`: fontes são arquivadas e podem ser reativadas. Arquivar preserva o histórico (nada é apagado ou alterado além de `archivedAt`), e a fonte arquivada continua consultável e pode ser renomeada.
 - Fonte arquivada não recebe movimentações novas (`FinancialSource.IsUsableForNewEntries()`, no domínio). As exceções (correções e estornos de lançamentos existentes, decididas em 05/12) ficam para o módulo de movimentações.
 
