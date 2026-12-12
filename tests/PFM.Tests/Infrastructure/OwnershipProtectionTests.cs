@@ -191,9 +191,11 @@ public sealed class OwnershipProtectionTests(SqlServerFixture db)
         await using (var contextA = db.CreateContext(userA))
         {
             var tracked = await contextA.FinancialSources.SingleAsync(s => s.Id == sourceOfA.Id);
-            contextA.Entry(tracked).Property(s => s.UserId).CurrentValue = userB;
 
-            await Assert.ThrowsAsync<OwnershipViolationException>(() => contextA.SaveChangesAsync());
+            // Desde os lançamentos, (UserId, Id) é chave alternativa da fonte (alvo da FK composta): o próprio EF
+            // recusa mudar o dono já na atribuição, antes mesmo da proteção do SaveChanges.
+            Assert.Throws<InvalidOperationException>(() => contextA.Entry(tracked).Property(s => s.UserId).CurrentValue = userB);
+            await Assert.ThrowsAsync<InvalidOperationException>(() => contextA.SaveChangesAsync());
         }
 
         Assert.Equal(userA, (await ReloadAsync(userA, sourceOfA.Id)).UserId);

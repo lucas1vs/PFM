@@ -7,6 +7,7 @@ using PFM.Application.Common.Persistence;
 using PFM.Domain.Accounts;
 using PFM.Domain.Categories;
 using PFM.Domain.Common;
+using PFM.Domain.Transactions;
 using PFM.Infrastructure.Identity;
 
 namespace PFM.Infrastructure.Persistence;
@@ -34,6 +35,8 @@ public sealed class AppDbContext(DbContextOptions<AppDbContext> options, ICurren
     public DbSet<FinancialSource> FinancialSources => Set<FinancialSource>();
 
     public DbSet<Category> Categories => Set<Category>();
+
+    public DbSet<Transaction> Transactions => Set<Transaction>();
 
     /// <summary>
     /// Lido pelo EF Core a cada consulta (parametrizado por instância do contexto).
@@ -79,6 +82,9 @@ public sealed class AppDbContext(DbContextOptions<AppDbContext> options, ICurren
         var ids = ParentIdsToLoad();
         var parents = ids.Count == 0 ? [] : ParentsQuery(ids).ToList();
         EnsureCategoryHierarchy(parents);
+        EnsureTransactionChangesAreAllowed();
+        var categoryIds = TransactionCategoryIdsToCheck();
+        EnsureTransactionCategoriesAreVisible(categoryIds, categoryIds.Count == 0 ? [] : VisibleCategoryIds(categoryIds).ToList());
         return base.SaveChanges(acceptAllChangesOnSuccess);
     }
 
@@ -89,6 +95,9 @@ public sealed class AppDbContext(DbContextOptions<AppDbContext> options, ICurren
         var ids = ParentIdsToLoad();
         var parents = ids.Count == 0 ? [] : await ParentsQuery(ids).ToListAsync(cancellationToken);
         EnsureCategoryHierarchy(parents);
+        EnsureTransactionChangesAreAllowed();
+        var categoryIds = TransactionCategoryIdsToCheck();
+        EnsureTransactionCategoriesAreVisible(categoryIds, categoryIds.Count == 0 ? [] : await VisibleCategoryIds(categoryIds).ToListAsync(cancellationToken));
         return await base.SaveChangesAsync(acceptAllChangesOnSuccess, cancellationToken);
     }
 
@@ -193,6 +202,53 @@ public sealed class AppDbContext(DbContextOptions<AppDbContext> options, ICurren
             {
                 throw new DomainException("O tipo e a categoria principal de uma categoria não podem ser alterados.");
             }
+        }
+    }
+
+    /// <summary>
+    /// Segunda barreira para os lançamentos (o domínio já não oferece essas operações): tipo e vínculo de estorno
+    /// nunca mudam; valor, data e fontes só mudam enquanto o lançamento original era previsto.
+    /// </summary>
+    private void EnsureTransactionChangesAreAllowed()
+    {
+        foreach (var entry in ChangeTracker.Entries<Transaction>().Where(e => e.State == EntityState.Modified))
+        {
+            if (entry.Property(t => t.Type).IsModified || entry.Property(t => t.ReversalOfId).IsModified)
+            {
+                throw new DomainException("O tipo e o vínculo de estorno de um lançamento não podem ser alterados.");
+            }
+
+            var wasPending = (TransactionStatus)entry.Property(t => t.Status).OriginalValue! == TransactionStatus.Pending;
+            var valuesChanged = entry.Property(t => t.Amount).IsModified || entry.Property(t => t.Date).IsModified
+                || entry.Property(t => t.SourceId).IsModified || entry.Property(t => t.DestinationSourceId).IsModified;
+            if (valuesChanged && !wasPending)
+            {
+                throw new DomainException("Valor, data e fonte só podem ser alterados em lançamento previsto.");
+            }
+        }
+    }
+
+    /// <summary>Categorias de lançamentos novos ou recategorizados.</summary>
+    private List<Guid> TransactionCategoryIdsToCheck() => ChangeTracker.Entries<Transaction>()
+        .Where(e => e.State == EntityState.Added || (e.State == EntityState.Modified && e.Property(t => t.CategoryId).IsModified))
+        .Select(e => e.Entity.CategoryId)
+        .OfType<Guid>()
+        .Distinct()
+        .ToList();
+
+    /// <summary>Pelo filtro global: só as categorias do usuário e as globais aparecem.</summary>
+    private IQueryable<Guid> VisibleCategoryIds(List<Guid> ids) => Categories.Where(c => ids.Contains(c.Id)).Select(c => c.Id);
+
+    /// <summary>
+    /// A categoria de um lançamento precisa ser visível ao usuário (dele ou global). A FK é simples (categoria
+    /// global não tem dono), então o dono é conferido aqui, antes de qualquer comando ir para o banco.
+    /// </summary>
+    private static void EnsureTransactionCategoriesAreVisible(List<Guid> requested, List<Guid> visible)
+    {
+        if (requested.Except(visible).Any())
+        {
+            throw new OwnershipViolationException(
+                "Gravação de Transaction recusada: a categoria não existe ou não é visível ao usuário.");
         }
     }
 
