@@ -138,6 +138,29 @@ Categorias de receita (`Income`) e despesa (`Expense`), em no máximo dois níve
   - subcategoria: entre as irmãs na mesma principal.
 - Tipo e principal não mudam depois da criação. Não há `DELETE`: categorias são arquivadas. Arquivar uma principal esconde as subcategorias dela da listagem padrão (sem alterá-las).
 
+## Lançamentos
+
+Receitas, despesas, transferências e ajustes de saldo do usuário logado. Todas as rotas exigem login; as que alteram dados exigem também o header `X-CSRF-TOKEN`. Lançamento de outro usuário dá `404` em todas as rotas.
+
+| Rota | Resposta |
+|---|---|
+| `GET /api/v1/transactions?from=&to=` | `200` paginado (`items`, `page`, `pageSize`, `totalCount`), do mais recente para o mais antigo. Período obrigatório, até 366 dias. Filtros: `sourceId` (origem ou destino), `categoryId` (a principal inclui as subcategorias), `type`, `status`, `page`, `pageSize` (até 100) |
+| `GET /api/v1/transactions/{id}` | `200` |
+| `POST /api/v1/transactions` | `{ type, amount, date, description?, sourceId, destinationSourceId?, categoryId?, pending? }` → `201` com `Location` |
+| `PATCH /api/v1/transactions/{id}` | só os campos enviados (`description: ""` apaga) → `200` |
+| `POST /api/v1/transactions/{id}/confirm` | previsto → confirmado, `200` |
+| `POST /api/v1/transactions/{id}/cancel` | previsto → cancelado, `200` |
+| `POST /api/v1/transactions/{id}/reverse` | `{ date?, description? }` (opcional) → `201` com o estorno |
+
+- **Tipos:** `Income` e `Expense` exigem categoria do mesmo tipo (sua ou global, ativa); `Transfer` exige `destinationSourceId` (diferente da origem) e não tem categoria; `Adjustment` (saldo inicial ou acerto com o extrato) não tem categoria e pode ser negativo.
+- **Valor** em reais, com até 2 casas decimais; maior que zero (o ajuste só não pode ser zero). **Data** no formato `AAAA-MM-DD`; "hoje" é calculado no horário de Brasília.
+- **Situação:** nasce `Confirmed`; com `pending: true`, `Pending` (previsto). Data futura só como previsto, e ele só é confirmado quando a data chega (altere a data se pagou antes). Só o confirmado entra no saldo.
+- **Editar:** previsto muda valor, data, descrição, fontes e categoria (o tipo nunca muda); confirmado muda só descrição e categoria; cancelado não muda.
+- **Cancelar** vale para o previsto. **Estornar** vale para o confirmado: cria um lançamento inverso, ligado ao original (`reversalOfId`), com data entre a do original e hoje; cada lançamento é estornado uma vez só, e estorno não se estorna. Nada é apagado; não há `DELETE`.
+- **Fonte ou categoria arquivada:** não recebe lançamento novo nem confirma previsto; cancelar e estornar continuam permitidos.
+- **Edição simultânea** do mesmo lançamento (ou dois estornos ao mesmo tempo): a segunda gravação dá `409` ("recarregue e tente de novo").
+- **No banco:** FK composta garante que lançamento e fonte têm o mesmo dono; check constraints garantem o formato de cada tipo e situação; índice único em `ReversalOfId` garante um estorno por lançamento.
+
 ## Requisitos pendentes (obrigatórios)
 
 - **Autenticação — próximos passos:** recuperação e troca de senha; MFA por app autenticador (opcional, além do código por e-mail); serviço de e-mail de produção; envio de e-mail em segundo plano (hoje o envio acontece durante a requisição, e o tempo de resposta pode variar); checagem de senha vazada (ex.: Have I Been Pwned, k-anonymity); Data Protection de produção (chaves em volume persistente e protegidas por certificado, ver "Publicação"); cache distribuído para o limite de reenvio se houver mais de uma instância.
@@ -198,7 +221,7 @@ Em Development nada disso é exigido; fora dele a API **não sobe** se faltar al
 - [x] SQL Server no Docker
 - [x] Autenticação (cookie + Identity)
 - [x] Fontes financeiras e categorias
-- [ ] Receitas, despesas e transferências
+- [x] Receitas, despesas e transferências
 - [ ] Saldo e resumo mensal
 - [ ] Cartão de crédito e fatura
 - [x] CI com GitHub Actions

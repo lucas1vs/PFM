@@ -1,0 +1,220 @@
+using FluentValidation;
+using Microsoft.EntityFrameworkCore;
+using PFM.Application.Common;
+using PFM.Application.Common.Errors;
+using PFM.Application.Common.Persistence;
+using PFM.Domain.Accounts;
+using PFM.Domain.Categories;
+using PFM.Domain.Common;
+using PFM.Domain.Transactions;
+
+namespace PFM.Application.Transactions;
+
+/// <summary>
+/// Casos de uso dos lançamentos. As regras estão no domínio (<see cref="Transaction"/>); aqui só se carregam as
+/// entidades envolvidas e se calcula o "hoje" no horário de Brasília.
+/// <para>
+/// Isolamento: o lançamento, a fonte e a categoria de outro usuário não são encontrados pelo filtro global
+/// e viram 404, em todas as operações. O banco garante o mesmo dono do lançamento e da fonte (FK composta).
+/// </para>
+/// </summary>
+public sealed class TransactionService(
+    IAppDbContext db,
+    ICurrentUser currentUser,
+    TimeProvider timeProvider,
+    IValidator<CreateTransactionRequest> createValidator,
+    IValidator<UpdateTransactionRequest> updateValidator,
+    IValidator<ReverseTransactionRequest> reverseValidator,
+    IValidator<TransactionQuery> queryValidator)
+{
+    /// <summary>
+    /// Lançamentos do período (inclusive), do mais recente para o mais antigo. Filtro por fonte pega origem e
+    /// destino; por categoria principal, inclui as subcategorias dela.
+    /// </summary>
+    public async Task<PagedResponse<TransactionResponse>> ListAsync(TransactionQuery query, CancellationToken cancellationToken = default)
+    {
+        await queryValidator.ValidateAndThrowAsync(query, cancellationToken);
+
+        var transactions = db.Transactions.AsNoTracking()
+            .Where(t => t.Date >= query.From!.Value && t.Date <= query.To!.Value);
+
+        if (query.SourceId is Guid sourceId)
+        {
+            transactions = transactions.Where(t => t.SourceId == sourceId || t.DestinationSourceId == sourceId);
+        }
+
+        if (query.CategoryId is Guid categoryId)
+        {
+            var categoryIds = db.Categories.Where(c => c.Id == categoryId || c.ParentId == categoryId).Select(c => c.Id);
+            transactions = transactions.Where(t => t.CategoryId != null && categoryIds.Contains(t.CategoryId.Value));
+        }
+
+        if (query.Type is TransactionType type)
+        {
+            transactions = transactions.Where(t => t.Type == type);
+        }
+
+        if (query.Status is TransactionStatus status)
+        {
+            transactions = transactions.Where(t => t.Status == status);
+        }
+
+        var total = await transactions.CountAsync(cancellationToken);
+        var page = await transactions
+            .OrderByDescending(t => t.Date).ThenByDescending(t => t.CreatedAt).ThenByDescending(t => t.Id)
+            .Skip((query.Page - 1) * query.PageSize)
+            .Take(query.PageSize)
+            .ToListAsync(cancellationToken);
+
+        return new PagedResponse<TransactionResponse>(page.Select(TransactionResponse.From).ToList(), query.Page, query.PageSize, total);
+    }
+
+    public async Task<TransactionResponse> GetAsync(Guid id, CancellationToken cancellationToken = default) =>
+        TransactionResponse.From(await FindAsync(id, cancellationToken, tracking: false));
+
+    public async Task<TransactionResponse> CreateAsync(CreateTransactionRequest request, CancellationToken cancellationToken = default)
+    {
+        await createValidator.ValidateAndThrowAsync(request, cancellationToken);
+
+        var (today, now) = Clock();
+        var userId = UserId();
+        var source = await SourceAsync(request.SourceId!.Value, cancellationToken);
+        var pending = request.Pending ?? false;
+        var amount = request.Amount!.Value;
+        var date = request.Date!.Value;
+
+        var transaction = request.Type!.Value switch
+        {
+            TransactionType.Transfer => Transaction.CreateTransfer(userId, source,
+                await SourceAsync(request.DestinationSourceId!.Value, cancellationToken),
+                amount, date, request.Description, pending, today, now),
+            TransactionType.Adjustment => Transaction.CreateAdjustment(userId, source, amount, date, request.Description, pending, today, now),
+            var type => await CreateIncomeOrExpenseAsync(userId, type, source, request, today, now, cancellationToken),
+        };
+
+        db.Transactions.Add(transaction);
+        await db.SaveChangesAsync(cancellationToken);
+        return TransactionResponse.From(transaction);
+    }
+
+    /// <summary>
+    /// Previsto: aplica os campos enviados sobre os atuais e revalida tudo. Confirmado: só descrição e categoria
+    /// (valor, data ou fonte enviados → 422, corrija com estorno). Cancelado: nada muda.
+    /// </summary>
+    public async Task<TransactionResponse> UpdateAsync(Guid id, UpdateTransactionRequest request, CancellationToken cancellationToken = default)
+    {
+        await updateValidator.ValidateAndThrowAsync(request, cancellationToken);
+
+        var transaction = await FindAsync(id, cancellationToken);
+        var changesValues = request.Amount is not null || request.Date is not null
+            || request.SourceId is not null || request.DestinationSourceId is not null;
+
+        if (transaction.Status == TransactionStatus.Pending)
+        {
+            var source = await SourceAsync(request.SourceId ?? transaction.SourceId, cancellationToken);
+            var destinationId = request.DestinationSourceId ?? transaction.DestinationSourceId;
+            var destination = destinationId is Guid d ? await SourceAsync(d, cancellationToken) : null;
+            var categoryId = request.CategoryId ?? transaction.CategoryId;
+            var (category, parent) = categoryId is Guid c ? await CategoryAsync(c, cancellationToken) : (null, null);
+
+            transaction.EditPending(source, destination, category, parent,
+                request.Amount ?? transaction.Amount, request.Date ?? transaction.Date,
+                request.Description ?? transaction.Description);
+        }
+        else if (transaction.Status == TransactionStatus.Canceled)
+        {
+            throw new DomainException(Transaction.CanceledIsFinalMessage);
+        }
+        else
+        {
+            if (changesValues)
+            {
+                throw new DomainException(Transaction.OnlyPendingValuesMessage);
+            }
+
+            if (request.Description is not null)
+            {
+                transaction.Describe(request.Description);
+            }
+
+            if (request.CategoryId is Guid categoryId)
+            {
+                var (category, parent) = await CategoryAsync(categoryId, cancellationToken);
+                transaction.Recategorize(category, parent);
+            }
+        }
+
+        await db.SaveChangesAsync(cancellationToken);
+        return TransactionResponse.From(transaction);
+    }
+
+    public async Task<TransactionResponse> ConfirmAsync(Guid id, CancellationToken cancellationToken = default)
+    {
+        var transaction = await FindAsync(id, cancellationToken);
+        var (today, now) = Clock();
+        var source = await SourceAsync(transaction.SourceId, cancellationToken);
+        var destination = transaction.DestinationSourceId is Guid d ? await SourceAsync(d, cancellationToken) : null;
+
+        transaction.Confirm(source, destination, today, now);
+        await db.SaveChangesAsync(cancellationToken);
+        return TransactionResponse.From(transaction);
+    }
+
+    public async Task<TransactionResponse> CancelAsync(Guid id, CancellationToken cancellationToken = default)
+    {
+        var transaction = await FindAsync(id, cancellationToken);
+        transaction.Cancel(timeProvider.GetUtcNow());
+        await db.SaveChangesAsync(cancellationToken);
+        return TransactionResponse.From(transaction);
+    }
+
+    /// <summary>Estorna um confirmado e devolve o estorno (lançamento novo, ligado ao original).</summary>
+    public async Task<TransactionResponse> ReverseAsync(Guid id, ReverseTransactionRequest request, CancellationToken cancellationToken = default)
+    {
+        await reverseValidator.ValidateAndThrowAsync(request, cancellationToken);
+
+        var transaction = await FindAsync(id, cancellationToken);
+        var (today, now) = Clock();
+        var reversal = transaction.Reverse(request.Date ?? today, request.Description, today, now);
+
+        db.Transactions.Add(reversal);
+        await db.SaveChangesAsync(cancellationToken);
+        return TransactionResponse.From(reversal);
+    }
+
+    private async Task<Transaction> CreateIncomeOrExpenseAsync(
+        Guid userId, TransactionType type, FinancialSource source, CreateTransactionRequest request,
+        DateOnly today, DateTimeOffset now, CancellationToken cancellationToken)
+    {
+        var (category, parent) = await CategoryAsync(request.CategoryId!.Value, cancellationToken);
+        return Transaction.CreateIncomeOrExpense(userId, type, source, category, parent,
+            request.Amount!.Value, request.Date!.Value, request.Description, request.Pending ?? false, today, now);
+    }
+
+    private async Task<Transaction> FindAsync(Guid id, CancellationToken cancellationToken, bool tracking = true)
+    {
+        var query = tracking ? db.Transactions : db.Transactions.AsNoTracking();
+        return await query.SingleOrDefaultAsync(t => t.Id == id, cancellationToken) ?? throw new NotFoundException();
+    }
+
+    /// <summary>Fonte do usuário (a de outro usuário não aparece: 404).</summary>
+    private async Task<FinancialSource> SourceAsync(Guid id, CancellationToken cancellationToken) =>
+        await db.FinancialSources.AsNoTracking().SingleOrDefaultAsync(s => s.Id == id, cancellationToken)
+        ?? throw new NotFoundException("Fonte financeira não encontrada.");
+
+    /// <summary>Categoria visível (do usuário ou global) e, se for subcategoria, a principal dela.</summary>
+    private async Task<(Category Category, Category? Parent)> CategoryAsync(Guid id, CancellationToken cancellationToken)
+    {
+        var category = await db.Categories.AsNoTracking().SingleOrDefaultAsync(c => c.Id == id, cancellationToken)
+            ?? throw new NotFoundException("Categoria não encontrada.");
+        var parent = category.ParentId is Guid parentId
+            ? await db.Categories.AsNoTracking().SingleAsync(c => c.Id == parentId, cancellationToken)
+            : null;
+        return (category, parent);
+    }
+
+    private (DateOnly Today, DateTimeOffset Now) Clock() => (BrasiliaTime.Today(timeProvider), timeProvider.GetUtcNow());
+
+    private Guid UserId() => currentUser.UserId
+        ?? throw new InvalidOperationException("Lançamento sem usuário autenticado.");
+}

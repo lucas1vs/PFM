@@ -23,6 +23,10 @@ public sealed class Transaction : Entity, IUserOwned
     /// <summary>Maior valor aceito (cabe em decimal(18,2) com folga).</summary>
     public const decimal MaxAmount = 999_999_999_999.99m;
 
+    public const string OnlyPendingValuesMessage = "Só um lançamento previsto pode ter valor, data ou fonte alterados. Corrija um confirmado com estorno.";
+
+    public const string CanceledIsFinalMessage = "Lançamento cancelado não pode ser alterado.";
+
     public Guid UserId { get; private set; }
 
     Guid? IUserOwned.UserId => UserId;
@@ -210,7 +214,7 @@ public sealed class Transaction : Entity, IUserOwned
         FinancialSource source, FinancialSource? destination, Category? category, Category? parent,
         decimal amount, DateOnly date, string? description)
     {
-        EnsureStatus(TransactionStatus.Pending, "Só um lançamento previsto pode ter valor, data ou fonte alterados. Corrija um confirmado com estorno.");
+        EnsureStatus(TransactionStatus.Pending, OnlyPendingValuesMessage);
 
         // Tudo ou nada: se alguma regra falhar, o lançamento volta como estava.
         var before = (SourceId, DestinationSourceId, CategoryId, Amount, Date, Description);
@@ -257,7 +261,7 @@ public sealed class Transaction : Entity, IUserOwned
     {
         if (Status == TransactionStatus.Canceled)
         {
-            throw new DomainException("Lançamento cancelado não pode ser alterado.");
+            throw new DomainException(CanceledIsFinalMessage);
         }
 
         Description = Text(description);
