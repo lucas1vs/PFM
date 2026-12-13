@@ -98,8 +98,11 @@ public sealed class TransactionService(
     }
 
     /// <summary>
-    /// Previsto: aplica os campos enviados sobre os atuais e revalida tudo. Confirmado: só descrição e categoria
-    /// (valor, data ou fonte enviados → 422, corrija com estorno). Cancelado: nada muda.
+    /// Previsto: só a descrição → muda só o texto, sem recarregar fonte e categoria (que podem estar arquivadas:
+    /// correção textual de lançamento antigo). Qualquer campo financeiro (valor, data, fontes, categoria) → aplica
+    /// os campos enviados sobre os atuais e revalida tudo, inclusive se fontes e categoria estão utilizáveis.
+    /// Confirmado: só descrição e categoria (valor, data ou fonte enviados → 422, corrija com estorno).
+    /// Cancelado: nada muda.
     /// </summary>
     public async Task<TransactionResponse> UpdateAsync(Guid id, UpdateTransactionRequest request, CancellationToken cancellationToken = default)
     {
@@ -109,7 +112,12 @@ public sealed class TransactionService(
         var changesValues = request.Amount is not null || request.Date is not null
             || request.SourceId is not null || request.DestinationSourceId is not null;
 
-        if (transaction.Status == TransactionStatus.Pending)
+        if (transaction.Status == TransactionStatus.Pending && !changesValues && request.CategoryId is null)
+        {
+            // O validador garante ao menos um campo: aqui é só a descrição.
+            transaction.Describe(request.Description);
+        }
+        else if (transaction.Status == TransactionStatus.Pending)
         {
             var source = await SourceAsync(request.SourceId ?? transaction.SourceId, cancellationToken);
             var destinationId = request.DestinationSourceId ?? transaction.DestinationSourceId;

@@ -87,7 +87,7 @@ public sealed class TransactionTests
     public void Valor_AcimaDoLimite_EhRecusado_EOLimiteEhAceito()
     {
         Assert.Equal(Transaction.MaxAmount, Expense(Transaction.MaxAmount).Amount);
-        AssertRule(() => Expense(Transaction.MaxAmount + 0.01m), "Valor acima do limite permitido.");
+        AssertRule(() => Expense(Transaction.MaxAmount + 0.01m), Transaction.AmountOutOfRangeMessage);
     }
 
     [Fact]
@@ -447,5 +447,101 @@ public sealed class TransactionTests
         // Carteira: +300 da transferência - 20 de ajuste.
         Assert.Equal(280m, transactions.Sum(t => t.BalanceEffectOn(_wallet.Id)));
         Assert.Equal(0m, transactions.Sum(t => t.BalanceEffectOn(Guid.NewGuid())));
+    }
+    // ---------- Limites do valor (revisão da PR #3) ----------
+
+    private Transaction Adjustment(decimal amount, bool pending = false) =>
+        Transaction.CreateAdjustment(UserId, _nubank, amount, Today, null, pending, Today, Now);
+
+    [Fact]
+    public void Valor_DecimalMinValue_NaDespesa_EhRecusadoPelaRegraDoSinal()
+    {
+        AssertRule(() => Expense(decimal.MinValue), "O valor deve ser maior que zero.");
+    }
+
+    [Fact]
+    public void Valor_DecimalMinValue_NoAjuste_EhRecusadoPeloLimite()
+    {
+        AssertRule(() => Adjustment(decimal.MinValue), Transaction.AmountOutOfRangeMessage);
+    }
+
+    [Fact]
+    public void Valor_DecimalMaxValue_EhRecusadoPeloLimite_NaDespesaENoAjuste()
+    {
+        AssertRule(() => Expense(decimal.MaxValue), Transaction.AmountOutOfRangeMessage);
+        AssertRule(() => Adjustment(decimal.MaxValue), Transaction.AmountOutOfRangeMessage);
+    }
+
+    [Fact]
+    public void Valor_AcimaDoLimitePositivo_EAbaixoDoLimiteNegativo_SaoRecusados()
+    {
+        AssertRule(() => Expense(Transaction.MaxAmount + 0.01m), Transaction.AmountOutOfRangeMessage);
+        AssertRule(() => Adjustment(Transaction.MaxAmount + 0.01m), Transaction.AmountOutOfRangeMessage);
+        AssertRule(() => Adjustment(-Transaction.MaxAmount - 0.01m), Transaction.AmountOutOfRangeMessage);
+    }
+
+    [Theory]
+    [InlineData(TransactionType.Expense, "999999999999.99")]
+    [InlineData(TransactionType.Expense, "0.01")]
+    [InlineData(TransactionType.Income, "999999999999.99")]
+    [InlineData(TransactionType.Adjustment, "999999999999.99")]
+    [InlineData(TransactionType.Adjustment, "-999999999999.99")]
+    [InlineData(TransactionType.Adjustment, "-0.01")]
+    public void Valor_NosLimitesPermitidos_EhAceito(TransactionType type, string text)
+    {
+        var amount = decimal.Parse(text, System.Globalization.CultureInfo.InvariantCulture);
+
+        var transaction = type == TransactionType.Adjustment
+            ? Adjustment(amount)
+            : Transaction.CreateIncomeOrExpense(UserId, type, _nubank, type == TransactionType.Income ? _salary : _food, null,
+                amount, Today, null, false, Today, Now);
+
+        Assert.Equal(amount, transaction.Amount);
+    }
+
+    [Theory]
+    [InlineData("10.005")]
+    [InlineData("-10.005")]
+    [InlineData("0.001")]
+    public void Valor_ComMaisDeDuasCasas_EhRecusado_TambemNoAjuste(string text)
+    {
+        var amount = decimal.Parse(text, System.Globalization.CultureInfo.InvariantCulture);
+        const string message = "O valor deve ter no máximo 2 casas decimais.";
+
+        AssertRule(() => Adjustment(amount), message);
+        if (amount > 0)
+        {
+            AssertRule(() => Expense(amount), message);
+        }
+    }
+
+    [Fact]
+    public void EditarPrevisto_ComDecimalMinValue_EhRecusado_ENadaMuda()
+    {
+        var adjustment = Adjustment(-50m, pending: true);
+
+        AssertRule(() => adjustment.EditPending(_nubank, null, null, null, decimal.MinValue, Today, null), Transaction.AmountOutOfRangeMessage);
+        Assert.Equal(-50m, adjustment.Amount);
+    }
+
+    // ---------- Previsto com fonte ou categoria arquivada (revisão da PR #3) ----------
+
+    [Fact]
+    public void PrevistoComFonteECategoriaArquivadas_DescricaoMuda_MasValorEConfirmacaoNao()
+    {
+        var category = Category.Create(UserId, "Antiga", CategoryKind.Expense, Now);
+        var pending = Transaction.CreateIncomeOrExpense(UserId, TransactionType.Expense, _nubank, category, null, 40m, Today, "Ofx", true, Today, Now);
+        _nubank.Archive(Now);
+        category.Archive(Now);
+
+        pending.Describe("  Conta de luz ");
+        Assert.Equal("Conta de luz", pending.Description);
+
+        // Alteração financeira continua revalidando tudo, mesmo mantendo a fonte e a categoria.
+        AssertRule(() => pending.EditPending(_nubank, null, category, null, 41m, Today, "Conta de luz"),
+            "A fonte financeira \"Nubank\" está arquivada e não recebe lançamentos novos.");
+        AssertRule(() => pending.Confirm(_nubank, null, Today, Now),
+            "A fonte financeira \"Nubank\" está arquivada e não recebe lançamentos novos.");
+        Assert.Equal((40m, TransactionStatus.Pending, _nubank.Id, (Guid?)category.Id), (pending.Amount, pending.Status, pending.SourceId, pending.CategoryId));
     }
 }

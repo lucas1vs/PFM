@@ -23,6 +23,9 @@ public sealed class Transaction : Entity, IUserOwned
     /// <summary>Maior valor aceito (cabe em decimal(18,2) com folga).</summary>
     public const decimal MaxAmount = 999_999_999_999.99m;
 
+    /// <summary>Valor fora de [-<see cref="MaxAmount"/>, <see cref="MaxAmount"/>] (o negativo só vale no ajuste).</summary>
+    public const string AmountOutOfRangeMessage = "Valor fora do limite permitido.";
+
     public const string OnlyPendingValuesMessage = "Só um lançamento previsto pode ter valor, data ou fonte alterados. Corrija um confirmado com estorno.";
 
     public const string CanceledIsFinalMessage = "Lançamento cancelado não pode ser alterado.";
@@ -397,9 +400,10 @@ public sealed class Transaction : Entity, IUserOwned
                 : "O valor deve ser maior que zero.");
         }
 
-        if (Math.Abs(amount) > MaxAmount)
+        // Comparação explícita com os dois limites (sem Math.Abs): vale para qualquer decimal, inclusive decimal.MinValue.
+        if (amount > MaxAmount || amount < -MaxAmount)
         {
-            throw new DomainException("Valor acima do limite permitido.");
+            throw new DomainException(AmountOutOfRangeMessage);
         }
 
         if (decimal.Round(amount, 2) != amount)

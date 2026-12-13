@@ -155,11 +155,11 @@ Receitas, despesas, transferências e ajustes de saldo do usuário logado. Todas
 | `POST /api/v1/transactions/{id}/reverse` | `{ date?, description? }` (opcional) → `201` com o estorno |
 
 - **Tipos:** `Income` e `Expense` exigem categoria do mesmo tipo (sua ou global, ativa); `Transfer` exige `destinationSourceId` (diferente da origem) e não tem categoria; `Adjustment` (saldo inicial ou acerto com o extrato) não tem categoria e pode ser negativo.
-- **Valor** em reais, com até 2 casas decimais; maior que zero (o ajuste só não pode ser zero). **Data** no formato `AAAA-MM-DD`; "hoje" é calculado no horário de Brasília.
+- **Valor** em reais, com até 2 casas decimais, entre -999.999.999.999,99 e 999.999.999.999,99; maior que zero (o ajuste pode ser negativo, só não pode ser zero). Fora disso, `400` com a mensagem do campo (nunca `500`, nem para `decimal.MinValue`). **Data** no formato `AAAA-MM-DD`; "hoje" é calculado no horário de Brasília.
 - **Situação:** nasce `Confirmed`; com `pending: true`, `Pending` (previsto). Data futura só como previsto, e ele só é confirmado quando a data chega (altere a data se pagou antes). Só o confirmado entra no saldo.
 - **Editar:** previsto muda valor, data, descrição, fontes e categoria (o tipo nunca muda); confirmado muda só descrição e categoria; cancelado não muda.
 - **Cancelar** vale para o previsto. **Estornar** vale para o confirmado: cria um lançamento inverso, ligado ao original (`reversalOfId`), com data entre a do original e hoje; cada lançamento é estornado uma vez só, e estorno não se estorna. Nada é apagado; não há `DELETE`.
-- **Fonte ou categoria arquivada:** não recebe lançamento novo nem confirma previsto; cancelar e estornar continuam permitidos.
+- **Fonte ou categoria arquivada:** não recebe lançamento novo, não confirma previsto e não pode ser escolhida numa edição; cancelar, estornar e mudar só a descrição (de previsto ou confirmado) continuam permitidos. Qualquer alteração financeira de um previsto (valor, data, fontes, categoria) revalida tudo, inclusive a fonte e a categoria que ele já tinha.
 - **Edição simultânea** do mesmo lançamento (ou dois estornos ao mesmo tempo): a segunda gravação dá `409` ("recarregue e tente de novo").
 - **No banco:** FK composta garante que lançamento e fonte têm o mesmo dono; check constraints garantem o formato de cada tipo e situação; índice único em `ReversalOfId` garante um estorno por lançamento.
 

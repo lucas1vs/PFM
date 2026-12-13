@@ -368,6 +368,154 @@ public sealed class TransactionsEndpointsTests(SqlServerFixture database) : IAsy
         Assert.Single((await ListAsync(_alice, period)).Items, t => t.ReversalOfId == expense.Id);
     }
 
+    // ---------- Limites do valor (revisão da PR #3) ----------
+
+    public static TheoryData<string, string> OutOfRangeAmounts => new()
+    {
+        // tipo e valor (texto JSON), todos recusados com 400 e a mensagem certa
+        { "Expense", "-79228162514264337593543950335" },          // decimal.MinValue: regra do sinal
+        { "Adjustment", "-79228162514264337593543950335" },       // decimal.MinValue: limite
+        { "Expense", "1000000000000.00" },                        // acima do limite positivo
+        { "Adjustment", "-1000000000000.00" },                    // abaixo do limite negativo
+        { "Adjustment", "-10.005" },                              // mais de 2 casas
+    };
+
+    [Theory]
+    [MemberData(nameof(OutOfRangeAmounts))]
+    public async Task ValoresExtremos_Dao400ComAMensagemCerta_SemErro500(string type, string amount)
+    {
+        var category = type == "Expense" ? $", \"categoryId\": \"{Alimentacao}\"" : "";
+        using var content = new StringContent(
+            $$"""{ "type": "{{type}}", "amount": {{amount}}, "date": "{{Today:yyyy-MM-dd}}", "sourceId": "{{_bank}}"{{category}} }""",
+            System.Text.Encoding.UTF8, "application/json");
+
+        using var response = await _alice.Client.PostAsync(Route, content);
+        using var json = await ProblemAsync(response, HttpStatusCode.BadRequest);
+
+        var expected = (type, amount) switch
+        {
+            ("Expense", "-79228162514264337593543950335") => "O valor deve ser maior que zero.",
+            (_, "-10.005") => "O valor deve ter no máximo 2 casas decimais.",
+            _ => Transaction.AmountOutOfRangeMessage,
+        };
+        Assert.Equal(expected, json.RootElement.GetProperty("errors").GetProperty("Amount")[0].GetString());
+    }
+
+    [Fact]
+    public async Task ValoresNosLimites_SaoAceitos()
+    {
+        var max = await CreateAsync(_alice, Expense(amount: Transaction.MaxAmount));
+        var minAdjustment = await CreateAsync(_alice, new { type = "Adjustment", amount = -Transaction.MaxAmount, date = Today, sourceId = _wallet });
+
+        Assert.Equal(Transaction.MaxAmount, max.Amount);
+        Assert.Equal(-Transaction.MaxAmount, minAdjustment.Amount);
+    }
+
+    [Fact]
+    public async Task EditarPrevistoComDecimalMinValue_Da400_ENadaMuda()
+    {
+        var planned = await CreateAsync(_alice, new { type = "Adjustment", amount = -5m, date = Today, sourceId = _bank, pending = true });
+        using var content = new StringContent("""{ "amount": -79228162514264337593543950335 }""", System.Text.Encoding.UTF8, "application/json");
+
+        await AssertFieldAsync(await _alice.Client.PatchAsync($"{Route}/{planned.Id}", content), "Amount", Transaction.AmountOutOfRangeMessage);
+        Assert.Equal(-5m, (await ReadAsync(await _alice.Client.GetAsync($"{Route}/{planned.Id}"), HttpStatusCode.OK)).Amount);
+    }
+
+    // ---------- Previsto com fonte ou categoria arquivada (revisão da PR #3) ----------
+
+    [Fact]
+    public async Task PrevistoComFonteArquivada_EditaADescricao_MasNaoValorNemConfirma()
+    {
+        var source = await CreateSourceAsync(_alice, "Conta encerrada");
+        var planned = await CreateAsync(_alice, Expense(sourceId: source, pending: true, description: "Luz"));
+        await PostAsync(_alice, $"/api/v1/financial-sources/{source}/archive", HttpStatusCode.NoContent);
+        const string archived = "A fonte financeira \"Conta encerrada\" está arquivada e não recebe lançamentos novos.";
+
+        var edited = await ReadAsync(await _alice.Client.PatchAsJsonAsync($"{Route}/{planned.Id}", new { description = "Conta de luz" }), HttpStatusCode.OK);
+        Assert.Equal(("Conta de luz", TransactionStatus.Pending, source, 10m), (edited.Description, edited.Status, edited.SourceId, edited.Amount));
+        var cleared = await ReadAsync(await _alice.Client.PatchAsJsonAsync($"{Route}/{planned.Id}", new { description = "" }), HttpStatusCode.OK);
+        Assert.Null(cleared.Description);
+
+        // Alteração financeira (mesmo mantendo a fonte) e confirmação continuam bloqueadas.
+        await AssertDetailAsync(await _alice.Client.PatchAsJsonAsync($"{Route}/{planned.Id}", new { amount = 11m, description = "x" }), HttpStatusCode.UnprocessableEntity, archived);
+        await AssertDetailAsync(await _alice.Client.PatchAsJsonAsync($"{Route}/{planned.Id}", new { date = Today.AddDays(-1) }), HttpStatusCode.UnprocessableEntity, archived);
+        await AssertDetailAsync(await _alice.Client.PostAsync($"{Route}/{planned.Id}/confirm", null), HttpStatusCode.UnprocessableEntity, archived);
+        var after = await ReadAsync(await _alice.Client.GetAsync($"{Route}/{planned.Id}"), HttpStatusCode.OK);
+        Assert.Equal((10m, (string?)null, TransactionStatus.Pending), (after.Amount, after.Description, after.Status));
+    }
+
+    [Fact]
+    public async Task PrevistoComCategoriaArquivada_EditaADescricao_MasNaoACategoria()
+    {
+        var old = await CreateCategoryAsync(_alice, new { name = "Assinaturas", kind = "Expense" });
+        var planned = await CreateAsync(_alice, Expense(categoryId: old, pending: true));
+        await PostAsync(_alice, $"/api/v1/categories/{old}/archive", HttpStatusCode.NoContent);
+        const string archived = "A categoria está arquivada (ou a categoria principal dela está) e não recebe lançamentos novos.";
+
+        var edited = await ReadAsync(await _alice.Client.PatchAsJsonAsync($"{Route}/{planned.Id}", new { description = "Streaming" }), HttpStatusCode.OK);
+        Assert.Equal(("Streaming", (Guid?)old), (edited.Description, edited.CategoryId));
+
+        // Mudar valor mantendo a categoria arquivada, ou trocar por outra arquivada: recusado.
+        await AssertDetailAsync(await _alice.Client.PatchAsJsonAsync($"{Route}/{planned.Id}", new { amount = 20m }), HttpStatusCode.UnprocessableEntity, archived);
+        var other = await CreateCategoryAsync(_alice, new { name = "Antiga", kind = "Expense" });
+        await PostAsync(_alice, $"/api/v1/categories/{other}/archive", HttpStatusCode.NoContent);
+        await AssertDetailAsync(await _alice.Client.PatchAsJsonAsync($"{Route}/{planned.Id}", new { categoryId = other }), HttpStatusCode.UnprocessableEntity, archived);
+
+        // Trocar para uma categoria ativa resolve e libera as demais alterações.
+        var fixedUp = await ReadAsync(await _alice.Client.PatchAsJsonAsync($"{Route}/{planned.Id}", new { categoryId = Alimentacao, amount = 20m }), HttpStatusCode.OK);
+        Assert.Equal(((Guid?)Alimentacao, 20m, "Streaming"), (fixedUp.CategoryId, fixedUp.Amount, fixedUp.Description));
+    }
+
+    [Fact]
+    public async Task EditarPrevisto_TrocarOrigemOuDestinoPorFonteArquivada_Da422()
+    {
+        var closed = await CreateSourceAsync(_alice, "Fechada");
+        await PostAsync(_alice, $"/api/v1/financial-sources/{closed}/archive", HttpStatusCode.NoContent);
+        var expense = await CreateAsync(_alice, Expense(pending: true));
+        var transfer = await CreateAsync(_alice, new { type = "Transfer", amount = 30m, date = Today, sourceId = _bank, destinationSourceId = _wallet, pending = true });
+        const string archived = "A fonte financeira \"Fechada\" está arquivada e não recebe lançamentos novos.";
+
+        await AssertDetailAsync(await _alice.Client.PatchAsJsonAsync($"{Route}/{expense.Id}", new { sourceId = closed }), HttpStatusCode.UnprocessableEntity, archived);
+        await AssertDetailAsync(await _alice.Client.PatchAsJsonAsync($"{Route}/{transfer.Id}", new { sourceId = closed }), HttpStatusCode.UnprocessableEntity, archived);
+        await AssertDetailAsync(await _alice.Client.PatchAsJsonAsync($"{Route}/{transfer.Id}", new { destinationSourceId = closed }), HttpStatusCode.UnprocessableEntity, archived);
+
+        var after = await ReadAsync(await _alice.Client.GetAsync($"{Route}/{transfer.Id}"), HttpStatusCode.OK);
+        Assert.Equal((_bank, (Guid?)_wallet), (after.SourceId, after.DestinationSourceId));
+    }
+
+    [Fact]
+    public async Task ConfirmadoComFonteECategoriaArquivadas_EditaADescricao_ECanceladoContinuaFechado()
+    {
+        var source = await CreateSourceAsync(_alice, "Antiga");
+        var category = await CreateCategoryAsync(_alice, new { name = "Velha", kind = "Expense" });
+        var confirmed = await CreateAsync(_alice, Expense(sourceId: source, categoryId: category));
+        var canceled = await CreateAsync(_alice, Expense(sourceId: source, categoryId: category, pending: true));
+        await ReadAsync(await _alice.Client.PostAsync($"{Route}/{canceled.Id}/cancel", null), HttpStatusCode.OK);
+        await PostAsync(_alice, $"/api/v1/financial-sources/{source}/archive", HttpStatusCode.NoContent);
+        await PostAsync(_alice, $"/api/v1/categories/{category}/archive", HttpStatusCode.NoContent);
+
+        var edited = await ReadAsync(await _alice.Client.PatchAsJsonAsync($"{Route}/{confirmed.Id}", new { description = "Corrigido" }), HttpStatusCode.OK);
+        Assert.Equal("Corrigido", edited.Description);
+        await AssertDetailAsync(await _alice.Client.PatchAsJsonAsync($"{Route}/{confirmed.Id}", new { amount = 1m }),
+            HttpStatusCode.UnprocessableEntity, Transaction.OnlyPendingValuesMessage);
+        await AssertDetailAsync(await _alice.Client.PatchAsJsonAsync($"{Route}/{canceled.Id}", new { description = "x" }),
+            HttpStatusCode.UnprocessableEntity, Transaction.CanceledIsFinalMessage);
+    }
+
+    [Fact]
+    public async Task CriarComFonteOuCategoriaArquivada_ContinuaBloqueado()
+    {
+        var source = await CreateSourceAsync(_alice, "Arquivo");
+        var category = await CreateCategoryAsync(_alice, new { name = "Arquivo", kind = "Expense" });
+        await PostAsync(_alice, $"/api/v1/financial-sources/{source}/archive", HttpStatusCode.NoContent);
+        await PostAsync(_alice, $"/api/v1/categories/{category}/archive", HttpStatusCode.NoContent);
+
+        await AssertDetailAsync(await _alice.Client.PostAsJsonAsync(Route, Expense(sourceId: source, pending: true)),
+            HttpStatusCode.UnprocessableEntity, "A fonte financeira \"Arquivo\" está arquivada e não recebe lançamentos novos.");
+        await AssertDetailAsync(await _alice.Client.PostAsJsonAsync(Route, Expense(categoryId: category, pending: true)),
+            HttpStatusCode.UnprocessableEntity, "A categoria está arquivada (ou a categoria principal dela está) e não recebe lançamentos novos.");
+    }
+
     // ---------- Isolamento entre usuários ----------
 
     [Fact]

@@ -82,7 +82,7 @@ internal static class TransactionValidationRules
         .Cascade(CascadeMode.Stop)
         .Must((request, amount) => allowNegative(request) ? amount != 0m : amount > 0m)
         .WithMessage((request, _) => allowNegative(request) ? "O valor não pode ser zero." : "O valor deve ser maior que zero.")
-        .Must(amount => Math.Abs(amount) <= Transaction.MaxAmount).WithMessage("Valor acima do limite permitido.")
+        .Must(amount => amount <= Transaction.MaxAmount && amount >= -Transaction.MaxAmount).WithMessage(Transaction.AmountOutOfRangeMessage)
         .Must(amount => decimal.Round(amount, 2) == amount).WithMessage("O valor deve ter no máximo 2 casas decimais.")
         .OverridePropertyName("Amount");
 
