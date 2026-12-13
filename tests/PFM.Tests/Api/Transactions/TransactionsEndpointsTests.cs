@@ -246,6 +246,22 @@ public sealed class TransactionsEndpointsTests(SqlServerFixture database) : IAsy
     }
 
     [Fact]
+    public async Task RecategorizarTransferenciaOuAjusteConfirmado_Da422_ENaoMuda()
+    {
+        var transfer = await CreateAsync(_alice, new { type = "Transfer", amount = 50m, date = Today, sourceId = _bank, destinationSourceId = _wallet });
+        var adjustment = await CreateAsync(_alice, new { type = "Adjustment", amount = 100m, date = Today, sourceId = _bank });
+
+        foreach (var id in new[] { transfer.Id, adjustment.Id })
+        {
+            await AssertDetailAsync(await _alice.Client.PatchAsJsonAsync($"{Route}/{id}", new { categoryId = Alimentacao }),
+                HttpStatusCode.UnprocessableEntity, Transaction.NoCategoryMessage);
+
+            var unchanged = await ReadAsync(await _alice.Client.GetAsync($"{Route}/{id}"), HttpStatusCode.OK);
+            Assert.Null(unchanged.CategoryId);
+        }
+    }
+
+    [Fact]
     public async Task EditarCancelado_Da422_ECorpoVazio_Da400()
     {
         var planned = await CreateAsync(_alice, Expense(pending: true));

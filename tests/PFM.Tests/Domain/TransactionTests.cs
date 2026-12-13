@@ -412,6 +412,18 @@ public sealed class TransactionTests
         AssertRule(() => reversal.Recategorize(_food, null), message);
     }
 
+    [Fact]
+    public void Recategorizar_TransferenciaOuAjuste_EhRecusado_SemMudarNada()
+    {
+        var transfer = Transfer();
+        var adjustment = Transaction.CreateAdjustment(UserId, _nubank, 100m, Today, null, false, Today, Now);
+
+        AssertRule(() => transfer.Recategorize(_food, null), Transaction.NoCategoryMessage);
+        AssertRule(() => adjustment.Recategorize(_food, null), Transaction.NoCategoryMessage);
+        Assert.Null(transfer.CategoryId);
+        Assert.Null(adjustment.CategoryId);
+    }
+
     // ---------- Saldo ----------
 
     [Fact]

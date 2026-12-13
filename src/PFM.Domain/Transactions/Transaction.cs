@@ -27,6 +27,8 @@ public sealed class Transaction : Entity, IUserOwned
 
     public const string CanceledIsFinalMessage = "Lançamento cancelado não pode ser alterado.";
 
+    public const string NoCategoryMessage = "Transferência e ajuste não têm categoria.";
+
     public Guid UserId { get; private set; }
 
     Guid? IUserOwned.UserId => UserId;
@@ -250,7 +252,7 @@ public sealed class Transaction : Entity, IUserOwned
         }
         else if (category is not null)
         {
-            throw new DomainException("Transferência e ajuste não têm categoria.");
+            throw new DomainException(NoCategoryMessage);
         }
 
         SetValues(amount, date, description);
@@ -273,6 +275,11 @@ public sealed class Transaction : Entity, IUserOwned
     /// </summary>
     public void Recategorize(Category category, Category? parent)
     {
+        if (Type is not (TransactionType.Income or TransactionType.Expense))
+        {
+            throw new DomainException(NoCategoryMessage);
+        }
+
         EnsureStatus(TransactionStatus.Confirmed, "Use a edição do lançamento previsto para mudar a categoria.");
         if (IsReversal || IsReversed)
         {
