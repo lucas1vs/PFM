@@ -108,6 +108,7 @@ Contas bancárias, carteira, vales etc. do usuário logado. Todas as rotas exige
 |---|---|
 | `GET /api/v1/financial-sources` | `200` com as fontes ativas, em ordem de nome; `?includeArchived=true` inclui as arquivadas |
 | `GET /api/v1/financial-sources/{id}` | `200`; inexistente ou de outro usuário: `404` |
+| `GET /api/v1/financial-sources/{id}/balance?date=AAAA-MM-DD` | `200` com `{ sourceId, date, balance }`: saldo ao fim do dia (sem `date`: hoje, no horário de Brasília) |
 | `POST /api/v1/financial-sources` | `{ name, type }` → `201` com `Location` e a fonte criada |
 | `PATCH /api/v1/financial-sources/{id}` | `{ name }` → `200` com a fonte atualizada (o tipo não muda) |
 | `POST /api/v1/financial-sources/{id}/archive` | `204`; já arquivada: `422` |
@@ -116,7 +117,8 @@ Contas bancárias, carteira, vales etc. do usuário logado. Todas as rotas exige
 - `type`: `BankAccount`, `Cash`, `MealVoucher` (VR), `FoodVoucher` (VA), `TransportVoucher` (VT) ou `Other`. Definido na criação, não muda.
 - Nome obrigatório, até 100 caracteres (sem espaços nas pontas), único entre as fontes **ativas** do usuário, sem diferenciar maiúsculas → `409`. Arquivar libera o nome: uma fonte nova pode usá-lo, e reativar a antiga com o nome em uso por outra ativa dá `409` (renomeie antes). O índice único do banco é filtrado (`ArchivedAt IS NULL`) e segura também requisições simultâneas.
 - Não há `DELETE`: fontes são arquivadas e podem ser reativadas. Arquivar preserva o histórico (nada é apagado ou alterado além de `archivedAt`), e a fonte arquivada continua consultável e pode ser renomeada.
-- Fonte arquivada não recebe movimentações novas (`FinancialSource.IsUsableForNewEntries()`, no domínio). As exceções (correções e estornos de lançamentos existentes, decididas em 05/12) ficam para o módulo de movimentações.
+- Fonte arquivada não recebe movimentações novas (`FinancialSource.IsUsableForNewEntries()`, no domínio). Cancelar e estornar lançamentos dela continuam permitidos; confirmar previsto, não.
+- **Saldo** (`balance`, em toda resposta de fonte, e a rota `/balance`): não é armazenado, é somado no banco a cada consulta. Só lançamentos confirmados entram: receita e ajuste somam; despesa e transferência subtraem na origem; transferência soma no destino; o estorno inverte o sinal. Pode ser negativo, e a fonte arquivada mantém o saldo. Data futura dá o saldo de hoje (previsto não entra).
 
 ## Categorias
 
@@ -222,6 +224,7 @@ Em Development nada disso é exigido; fora dele a API **não sobe** se faltar al
 - [x] Autenticação (cookie + Identity)
 - [x] Fontes financeiras e categorias
 - [x] Receitas, despesas e transferências
-- [ ] Saldo e resumo mensal
+- [x] Saldo por fonte (atual e numa data)
+- [ ] Resumo mensal
 - [ ] Cartão de crédito e fatura
 - [x] CI com GitHub Actions

@@ -32,11 +32,23 @@ public sealed class FinancialSourceService(
         }
 
         var sources = await query.OrderBy(source => source.Name).ToListAsync(cancellationToken);
-        return sources.Select(FinancialSourceResponse.From).ToList();
+        var balances = await SourceBalances.ComputeAsync(db, sourceId: null, until: null, cancellationToken);
+        return sources.Select(source => FinancialSourceResponse.From(source, balances.GetValueOrDefault(source.Id))).ToList();
     }
 
     public async Task<FinancialSourceResponse> GetAsync(Guid id, CancellationToken cancellationToken = default) =>
-        FinancialSourceResponse.From(await FindAsync(id, cancellationToken, tracking: false));
+        await WithBalanceAsync(await FindAsync(id, cancellationToken, tracking: false), cancellationToken);
+
+    /// <summary>
+    /// Saldo ao fim do dia <paramref name="date"/> (sem data: hoje, no horário de Brasília). Vale também para fonte
+    /// arquivada. Data futura dá o saldo de hoje, porque só lançamento confirmado entra e ele nunca é futuro.
+    /// </summary>
+    public async Task<FinancialSourceBalanceResponse> GetBalanceAsync(Guid id, DateOnly? date, CancellationToken cancellationToken = default)
+    {
+        var source = await FindAsync(id, cancellationToken, tracking: false);
+        var day = date ?? BrasiliaTime.Today(timeProvider);
+        return new FinancialSourceBalanceResponse(source.Id, day, await SourceBalances.OfAsync(db, source.Id, day, cancellationToken));
+    }
 
     public async Task<FinancialSourceResponse> CreateAsync(CreateFinancialSourceRequest request, CancellationToken cancellationToken = default)
     {
@@ -47,7 +59,7 @@ public sealed class FinancialSourceService(
 
         db.FinancialSources.Add(source);
         await db.SaveChangesAsync(cancellationToken);
-        return FinancialSourceResponse.From(source);
+        return FinancialSourceResponse.From(source, balance: 0m);
     }
 
     /// <summary>Só o nome muda; o tipo é imutável. Fonte arquivada pode repetir o nome de outra (não está ativa).</summary>
@@ -63,7 +75,7 @@ public sealed class FinancialSourceService(
         }
 
         await db.SaveChangesAsync(cancellationToken);
-        return FinancialSourceResponse.From(source);
+        return await WithBalanceAsync(source, cancellationToken);
     }
 
     public async Task ArchiveAsync(Guid id, CancellationToken cancellationToken = default)
@@ -81,6 +93,9 @@ public sealed class FinancialSourceService(
         await EnsureNameIsFreeAsync(source.Name, exceptId: source.Id, UnarchiveNameTakenMessage, cancellationToken);
         await db.SaveChangesAsync(cancellationToken);
     }
+
+    private async Task<FinancialSourceResponse> WithBalanceAsync(FinancialSource source, CancellationToken cancellationToken) =>
+        FinancialSourceResponse.From(source, await SourceBalances.OfAsync(db, source.Id, until: null, cancellationToken));
 
     private async Task<FinancialSource> FindAsync(Guid id, CancellationToken cancellationToken, bool tracking = true)
     {

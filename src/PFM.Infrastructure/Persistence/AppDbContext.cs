@@ -228,13 +228,25 @@ public sealed class AppDbContext(DbContextOptions<AppDbContext> options, ICurren
         }
     }
 
-    /// <summary>Categorias de lançamentos novos ou recategorizados.</summary>
-    private List<Guid> TransactionCategoryIdsToCheck() => ChangeTracker.Entries<Transaction>()
-        .Where(e => e.State == EntityState.Added || (e.State == EntityState.Modified && e.Property(t => t.CategoryId).IsModified))
-        .Select(e => e.Entity.CategoryId)
-        .OfType<Guid>()
-        .Distinct()
-        .ToList();
+    /// <summary>
+    /// Categorias de lançamentos novos ou recategorizados. A categoria criada no mesmo SaveChanges ainda não está
+    /// no banco, mas já passou por <see cref="EnforceOwnership"/> (é do usuário): não precisa ser consultada.
+    /// </summary>
+    private List<Guid> TransactionCategoryIdsToCheck()
+    {
+        var addedCategories = ChangeTracker.Entries<Category>()
+            .Where(e => e.State == EntityState.Added)
+            .Select(e => e.Entity.Id)
+            .ToHashSet();
+
+        return ChangeTracker.Entries<Transaction>()
+            .Where(e => e.State == EntityState.Added || (e.State == EntityState.Modified && e.Property(t => t.CategoryId).IsModified))
+            .Select(e => e.Entity.CategoryId)
+            .OfType<Guid>()
+            .Where(id => !addedCategories.Contains(id))
+            .Distinct()
+            .ToList();
+    }
 
     /// <summary>Pelo filtro global: só as categorias do usuário e as globais aparecem.</summary>
     private IQueryable<Guid> VisibleCategoryIds(List<Guid> ids) => Categories.Where(c => ids.Contains(c.Id)).Select(c => c.Id);
