@@ -44,10 +44,11 @@ tests/
   | operação não permitida sobre um registro visível (ex.: alterar categoria global) | `403` |
   | registro inexistente ou de outro usuário (inclusive dono forjado: `OwnershipViolationException` ou `DbUpdateConcurrencyException`) | `404`, sem revelar qual dos dois |
   | nome duplicado (checagem do caso de uso, ou erro 2601/2627 nos índices únicos de nome de `FinancialSources` e `Categories`) | `409` |
+  | edição simultânea de um registro com versão (`rowversion`, hoje os lançamentos), ou segundo estorno do mesmo lançamento (índice `IX_Transactions_ReversalOfId`) | `409` |
   | regra de negócio (ex.: arquivar o que já está arquivado) | `422` com a mensagem da regra |
   | qualquer outro erro | `500` genérico com `traceId` |
 - Índice único de outras tabelas (ex.: e-mail em `AspNetUsers` num cadastro simultâneo) continua `500`: o `/register` nunca revela que um e-mail existe. A lista dos índices que viram `409` é conferida por teste contra o modelo do EF Core.
-- `DbUpdateConcurrencyException` → `404` só vale enquanto o `UserId` for o único token de concorrência dessas entidades (a falha só acontece com dono forjado). Se outro token for criado (ex.: versão do registro para edição concorrente), esse caso precisa virar `409`.
+- `DbUpdateConcurrencyException`: em entidade sem versão (fontes e categorias, onde o único token é o `UserId`) a falha só acontece com dono forjado e vira `404`; em entidade com `rowversion` (lançamentos) é edição simultânea de verdade e vira `409` ("recarregue e tente de novo").
 - Enums trafegam como texto, no JSON (`"BankAccount"`, `"Expense"`) e na query string ou rota (`?kind=Expense`), sem diferenciar maiúsculas; número (`?kind=2`) ou valor inexistente dá `400` com `"Valor inválido."` no campo.
 - Nenhum projeto (Domain, Application, Infrastructure, API) usa operações em lote (`ExecuteUpdate`/`ExecuteDelete`), SQL cru (`FromSql`/`ExecuteSql`/`SqlQuery`) nem `IgnoreQueryFilters()` fora das exceções abaixo: isso contornaria o isolamento por usuário, a proteção de dono e as validações do `SaveChanges`. Um teste de arquitetura lê o IL dos quatro projetos e falha se aparecer uma chamada nova, ou se uma exceção listada deixar de existir. **Exceções ao isolamento** (cada uma com testes próprios):
   - `AppUserManager.AccessFailedAsync` → `ExecuteUpdateAsync`: contagem atômica de tentativas erradas de login (`AspNetUsers` não tem filtro por usuário).
@@ -107,15 +108,17 @@ Contas bancárias, carteira, vales etc. do usuário logado. Todas as rotas exige
 |---|---|
 | `GET /api/v1/financial-sources` | `200` com as fontes ativas, em ordem de nome; `?includeArchived=true` inclui as arquivadas |
 | `GET /api/v1/financial-sources/{id}` | `200`; inexistente ou de outro usuário: `404` |
+| `GET /api/v1/financial-sources/{id}/balance?date=AAAA-MM-DD` | `200` com `{ sourceId, date, balance }`: saldo ao fim do dia (sem `date`: hoje, no horário de Brasília) |
 | `POST /api/v1/financial-sources` | `{ name, type }` → `201` com `Location` e a fonte criada |
 | `PATCH /api/v1/financial-sources/{id}` | `{ name }` → `200` com a fonte atualizada (o tipo não muda) |
 | `POST /api/v1/financial-sources/{id}/archive` | `204`; já arquivada: `422` |
-| `POST /api/v1/financial-sources/{id}/unarchive` | `204`; não arquivada: `422` |
+| `POST /api/v1/financial-sources/{id}/unarchive` | `204`; não arquivada: `422`; nome em uso por outra fonte ativa: `409` |
 
 - `type`: `BankAccount`, `Cash`, `MealVoucher` (VR), `FoodVoucher` (VA), `TransportVoucher` (VT) ou `Other`. Definido na criação, não muda.
-- Nome obrigatório, até 100 caracteres (sem espaços nas pontas), único entre as fontes do usuário (inclusive arquivadas), sem diferenciar maiúsculas → `409`.
+- Nome obrigatório, até 100 caracteres (sem espaços nas pontas), único entre as fontes **ativas** do usuário, sem diferenciar maiúsculas → `409`. Arquivar libera o nome: uma fonte nova pode usá-lo, e reativar a antiga com o nome em uso por outra ativa dá `409` (renomeie antes). O índice único do banco é filtrado (`ArchivedAt IS NULL`) e segura também requisições simultâneas.
 - Não há `DELETE`: fontes são arquivadas e podem ser reativadas. Arquivar preserva o histórico (nada é apagado ou alterado além de `archivedAt`), e a fonte arquivada continua consultável e pode ser renomeada.
-- Fonte arquivada não recebe movimentações novas (`FinancialSource.IsUsableForNewEntries()`, no domínio). As exceções (correções e estornos de lançamentos existentes, decididas em 05/12) ficam para o módulo de movimentações.
+- Fonte arquivada não recebe movimentações novas (`FinancialSource.IsUsableForNewEntries()`, no domínio). Cancelar e estornar lançamentos dela continuam permitidos; confirmar previsto, não.
+- **Saldo** (`balance`, em toda resposta de fonte, e a rota `/balance`): não é armazenado, é somado no banco a cada consulta. Só lançamentos confirmados entram: receita e ajuste somam; despesa e transferência subtraem na origem; transferência soma no destino; o estorno inverte o sinal. Pode ser negativo, e a fonte arquivada mantém o saldo. Data futura dá o saldo de hoje (previsto não entra).
 
 ## Categorias
 
@@ -136,6 +139,29 @@ Categorias de receita (`Income`) e despesa (`Expense`), em no máximo dois níve
   - principal: entre as principais do mesmo tipo do usuário **e as globais** (ex.: criar "alimentação" de despesa);
   - subcategoria: entre as irmãs na mesma principal.
 - Tipo e principal não mudam depois da criação. Não há `DELETE`: categorias são arquivadas. Arquivar uma principal esconde as subcategorias dela da listagem padrão (sem alterá-las).
+
+## Lançamentos
+
+Receitas, despesas, transferências e ajustes de saldo do usuário logado. Todas as rotas exigem login; as que alteram dados exigem também o header `X-CSRF-TOKEN`. Lançamento de outro usuário dá `404` em todas as rotas.
+
+| Rota | Resposta |
+|---|---|
+| `GET /api/v1/transactions?from=&to=` | `200` paginado (`items`, `page`, `pageSize`, `totalCount`), do mais recente para o mais antigo. Período obrigatório, até 366 dias. Filtros: `sourceId` (origem ou destino), `categoryId` (a principal inclui as subcategorias), `type`, `status`, `page`, `pageSize` (até 100) |
+| `GET /api/v1/transactions/{id}` | `200` |
+| `POST /api/v1/transactions` | `{ type, amount, date, description?, sourceId, destinationSourceId?, categoryId?, pending? }` → `201` com `Location` |
+| `PATCH /api/v1/transactions/{id}` | só os campos enviados (`description: ""` apaga) → `200` |
+| `POST /api/v1/transactions/{id}/confirm` | previsto → confirmado, `200` |
+| `POST /api/v1/transactions/{id}/cancel` | previsto → cancelado, `200` |
+| `POST /api/v1/transactions/{id}/reverse` | `{ date?, description? }` (opcional) → `201` com o estorno |
+
+- **Tipos:** `Income` e `Expense` exigem categoria do mesmo tipo (sua ou global, ativa); `Transfer` exige `destinationSourceId` (diferente da origem) e não tem categoria; `Adjustment` (saldo inicial ou acerto com o extrato) não tem categoria e pode ser negativo.
+- **Valor** em reais, com até 2 casas decimais, entre -999.999.999.999,99 e 999.999.999.999,99; maior que zero (o ajuste pode ser negativo, só não pode ser zero). Fora disso, `400` com a mensagem do campo (nunca `500`, nem para `decimal.MinValue`). **Data** no formato `AAAA-MM-DD`; "hoje" é calculado no horário de Brasília.
+- **Situação:** nasce `Confirmed`; com `pending: true`, `Pending` (previsto). Data futura só como previsto, e ele só é confirmado quando a data chega (altere a data se pagou antes). Só o confirmado entra no saldo.
+- **Editar:** previsto muda valor, data, descrição, fontes e categoria (o tipo nunca muda); confirmado muda só descrição e categoria; cancelado não muda.
+- **Cancelar** vale para o previsto. **Estornar** vale para o confirmado: cria um lançamento inverso, ligado ao original (`reversalOfId`), com data entre a do original e hoje; cada lançamento é estornado uma vez só, e estorno não se estorna. Nada é apagado; não há `DELETE`.
+- **Fonte ou categoria arquivada:** não recebe lançamento novo, não confirma previsto e não pode ser escolhida numa edição; cancelar, estornar e mudar só a descrição (de previsto ou confirmado) continuam permitidos. Qualquer alteração financeira de um previsto (valor, data, fontes, categoria) revalida tudo, inclusive a fonte e a categoria que ele já tinha.
+- **Edição simultânea** do mesmo lançamento (ou dois estornos ao mesmo tempo): a segunda gravação dá `409` ("recarregue e tente de novo").
+- **No banco:** FK composta garante que lançamento e fonte têm o mesmo dono; check constraints garantem o formato de cada tipo e situação; índice único em `ReversalOfId` garante um estorno por lançamento.
 
 ## Requisitos pendentes (obrigatórios)
 
@@ -197,7 +223,8 @@ Em Development nada disso é exigido; fora dele a API **não sobe** se faltar al
 - [x] SQL Server no Docker
 - [x] Autenticação (cookie + Identity)
 - [x] Fontes financeiras e categorias
-- [ ] Receitas, despesas e transferências
-- [ ] Saldo e resumo mensal
+- [x] Receitas, despesas e transferências
+- [x] Saldo por fonte (atual e numa data)
+- [ ] Resumo mensal
 - [ ] Cartão de crédito e fatura
 - [x] CI com GitHub Actions

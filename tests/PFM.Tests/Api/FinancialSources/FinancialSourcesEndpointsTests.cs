@@ -117,15 +117,67 @@ public sealed class FinancialSourcesEndpointsTests(SqlServerFixture database) : 
     }
 
     [Fact]
-    public async Task NomeDeUmaFonteArquivada_TambemNaoPodeSerRepetido()
+    public async Task NomeDeFonteArquivada_PodeSerReusado_PorUmaFonteNova()
     {
         var archived = await CreateAsync(_alice, "Poupança", "BankAccount");
         await _alice.Client.PostAsync($"{Route}/{archived.Id}/archive", null);
 
-        using var response = await _alice.Client.PostAsJsonAsync(Route, new { name = "poupança", type = "BankAccount" });
+        var reused = await CreateAsync(_alice, "poupança", "BankAccount");
 
-        Assert.Equal(HttpStatusCode.Conflict, response.StatusCode);
+        Assert.NotEqual(archived.Id, reused.Id);
+        var all = await ListAsync(_alice, includeArchived: true);
+        Assert.Equal(2, all.Count(s => s.Name.Equals("poupança", StringComparison.OrdinalIgnoreCase)));
     }
+
+    [Fact]
+    public async Task ReativarComONomeEmUsoPorOutraAtiva_Da409_EContinuaArquivada_AteRenomear()
+    {
+        var old = await CreateAsync(_alice, "Conta salário", "BankAccount");
+        await _alice.Client.PostAsync($"{Route}/{old.Id}/archive", null);
+        await CreateAsync(_alice, "CONTA SALÁRIO", "BankAccount");
+
+        await AssertProblemAsync(await _alice.Client.PostAsync($"{Route}/{old.Id}/unarchive", null),
+            HttpStatusCode.Conflict, FinancialSourceService.UnarchiveNameTakenMessage);
+        Assert.True((await ReadAsync(await _alice.Client.GetAsync($"{Route}/{old.Id}"), HttpStatusCode.OK)).IsArchived);
+
+        // Renomear a arquivada para um nome em uso por uma ativa é permitido; depois de um nome livre, reativa.
+        await ReadAsync(await _alice.Client.PatchAsJsonAsync($"{Route}/{old.Id}", new { name = "conta salário" }), HttpStatusCode.OK);
+        await ReadAsync(await _alice.Client.PatchAsJsonAsync($"{Route}/{old.Id}", new { name = "Conta salário antiga" }), HttpStatusCode.OK);
+        Assert.Equal(HttpStatusCode.NoContent, (await _alice.Client.PostAsync($"{Route}/{old.Id}/unarchive", null)).StatusCode);
+    }
+
+    [Fact]
+    public async Task ReativacoesSimultaneasComOMesmoNome_UmaPassa_AOutraDa409()
+    {
+        // Duas arquivadas com o mesmo nome: as duas podem passar pela checagem prévia; o índice filtrado segura a segunda.
+        var name = $"Reativa {Guid.NewGuid():N}"[..30];
+        var first = await CreateAsync(_alice, name, "Cash");
+        await _alice.Client.PostAsync($"{Route}/{first.Id}/archive", null);
+        var second = await CreateAsync(_alice, name, "Cash");
+        await _alice.Client.PostAsync($"{Route}/{second.Id}/archive", null);
+
+        var responses = await Task.WhenAll(new[] { first.Id, second.Id }.Select(id =>
+            _alice.Client.PostAsync($"{Route}/{id}/unarchive", null)));
+
+        Assert.Equal([HttpStatusCode.NoContent, HttpStatusCode.Conflict], responses.Select(r => r.StatusCode).Order());
+        Assert.Single(await ListAsync(_alice), s => s.Name == name);
+    }
+
+    [Fact]
+    public async Task RenomearAtivaComONomeDeUmaArquivada_EhPermitido_MasComODeOutraAtivaDa409()
+    {
+        var archived = await CreateAsync(_alice, "Cartão antigo", "Other");
+        await _alice.Client.PostAsync($"{Route}/{archived.Id}/archive", null);
+        var active = await CreateAsync(_alice, "Cartão novo", "Other");
+        await CreateAsync(_alice, "Outro", "Other");
+
+        var renamed = await ReadAsync(await _alice.Client.PatchAsJsonAsync($"{Route}/{active.Id}", new { name = "cartão antigo" }), HttpStatusCode.OK);
+
+        Assert.Equal("cartão antigo", renamed.Name);
+        await AssertProblemAsync(await _alice.Client.PatchAsJsonAsync($"{Route}/{active.Id}", new { name = "OUTRO" }),
+            HttpStatusCode.Conflict, FinancialSourceService.DuplicateNameMessage);
+    }
+
 
     [Fact]
     public async Task CriacoesSimultaneasComOMesmoNome_UmaPassa_AOutraDa409()

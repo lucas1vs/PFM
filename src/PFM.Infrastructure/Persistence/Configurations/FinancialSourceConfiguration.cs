@@ -36,7 +36,10 @@ internal sealed class FinancialSourceConfiguration : IEntityTypeConfiguration<Fi
             .HasForeignKey(source => source.UserId)
             .OnDelete(DeleteBehavior.Restrict);
 
-        // Nome único por usuário, sem diferenciar maiúsculas (collation CI explícita na coluna).
-        builder.HasIndex(source => new { source.UserId, source.Name }).IsUnique();
+        // Nome único entre as fontes ATIVAS do usuário, sem diferenciar maiúsculas (collation CI explícita na
+        // coluna). Arquivar libera o nome (decisão de 12/12); reativar exige que ele esteja livre.
+        builder.HasIndex(source => new { source.UserId, source.Name })
+            .IsUnique()
+            .HasFilter("[ArchivedAt] IS NULL");
     }
 }

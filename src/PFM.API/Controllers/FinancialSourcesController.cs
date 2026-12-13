@@ -25,6 +25,14 @@ public sealed class FinancialSourcesController(FinancialSourceService service) :
     public Task<FinancialSourceResponse> Get(Guid id, CancellationToken cancellationToken) =>
         service.GetAsync(id, cancellationToken);
 
+    /// <summary>Saldo ao fim do dia <c>date</c> (AAAA-MM-DD; sem data: hoje, no horário de Brasília). Só lançamentos confirmados.</summary>
+    [HttpGet("{id:guid}/balance")]
+    [ProducesResponseType<FinancialSourceBalanceResponse>(StatusCodes.Status200OK)]
+    [ProducesResponseType<ValidationProblemDetails>(StatusCodes.Status400BadRequest)]
+    [ProducesResponseType<ProblemDetails>(StatusCodes.Status404NotFound)]
+    public Task<FinancialSourceBalanceResponse> GetBalance(Guid id, [FromQuery] DateOnly? date, CancellationToken cancellationToken) =>
+        service.GetBalanceAsync(id, date, cancellationToken);
+
     [HttpPost]
     [ProducesResponseType<FinancialSourceResponse>(StatusCodes.Status201Created)]
     [ProducesResponseType<ValidationProblemDetails>(StatusCodes.Status400BadRequest)]

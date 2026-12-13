@@ -1,6 +1,7 @@
 using Microsoft.EntityFrameworkCore;
 using PFM.Domain.Accounts;
 using PFM.Domain.Categories;
+using PFM.Domain.Transactions;
 
 namespace PFM.Application.Common.Persistence;
 
@@ -16,6 +17,8 @@ public interface IAppDbContext
     DbSet<FinancialSource> FinancialSources { get; }
 
     DbSet<Category> Categories { get; }
+
+    DbSet<Transaction> Transactions { get; }
 
     Task<int> SaveChangesAsync(CancellationToken cancellationToken = default);
 }

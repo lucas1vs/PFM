@@ -16,7 +16,7 @@ partial class AppDbContextModelSnapshot : ModelSnapshot
     // If you encounter a merge conflict in the line below, it means you need to
     // discard one of the migration branches and recreate its migrations on top of
     // the other branch. See https://aka.ms/efcore-docs-migrations-conflicts for more info.
-    public override string LastMigrationId => "20261206030245_SeedGlobalCategories";
+    public override string LastMigrationId => "20261212194047_AddTransactions";
 
     protected override void BuildModel(ModelBuilder modelBuilder)
     {
@@ -187,7 +187,8 @@ partial class AppDbContextModelSnapshot : ModelSnapshot
                 b.HasKey("Id");
 
                 b.HasIndex("UserId", "Name")
-                    .IsUnique();
+                    .IsUnique()
+                    .HasFilter("[ArchivedAt] IS NULL");
 
                 b.ToTable("FinancialSources");
             });
@@ -286,6 +287,98 @@ partial class AppDbContextModelSnapshot : ModelSnapshot
                         CreatedAt = new DateTimeOffset(new DateTime(2026, 12, 6, 0, 0, 0, 0, DateTimeKind.Unspecified), new TimeSpan(0, 0, 0, 0, 0)),
                         Kind = "Income",
                         Name = "Renda extra"
+                    });
+            });
+
+        modelBuilder.Entity("PFM.Domain.Transactions.Transaction", b =>
+            {
+                b.Property<Guid>("Id")
+                    .HasColumnType("uniqueidentifier");
+
+                b.Property<decimal>("Amount")
+                    .HasPrecision(18, 2)
+                    .HasColumnType("decimal(18,2)");
+
+                b.Property<DateTimeOffset?>("CanceledAt")
+                    .HasColumnType("datetimeoffset");
+
+                b.Property<Guid?>("CategoryId")
+                    .HasColumnType("uniqueidentifier");
+
+                b.Property<DateTimeOffset?>("ConfirmedAt")
+                    .HasColumnType("datetimeoffset");
+
+                b.Property<DateTimeOffset>("CreatedAt")
+                    .HasColumnType("datetimeoffset");
+
+                b.Property<DateOnly>("Date")
+                    .HasColumnType("date");
+
+                b.Property<string>("Description")
+                    .HasMaxLength(200)
+                    .HasColumnType("nvarchar(200)");
+
+                b.Property<Guid?>("DestinationSourceId")
+                    .HasColumnType("uniqueidentifier");
+
+                b.Property<Guid?>("ReversalOfId")
+                    .HasColumnType("uniqueidentifier");
+
+                b.Property<DateTimeOffset?>("ReversedAt")
+                    .HasColumnType("datetimeoffset");
+
+                b.Property<Guid>("SourceId")
+                    .HasColumnType("uniqueidentifier");
+
+                b.Property<string>("Status")
+                    .IsRequired()
+                    .HasMaxLength(20)
+                    .HasColumnType("nvarchar(20)");
+
+                b.Property<string>("Type")
+                    .IsRequired()
+                    .HasMaxLength(20)
+                    .HasColumnType("nvarchar(20)");
+
+                b.Property<Guid>("UserId")
+                    .IsConcurrencyToken()
+                    .HasColumnType("uniqueidentifier");
+
+                b.Property<byte[]>("Version")
+                    .IsConcurrencyToken()
+                    .ValueGeneratedOnAddOrUpdate()
+                    .HasColumnType("rowversion");
+
+                b.HasKey("Id");
+
+                b.HasIndex("CategoryId");
+
+                b.HasIndex("ReversalOfId")
+                    .IsUnique()
+                    .HasFilter("[ReversalOfId] IS NOT NULL");
+
+                b.HasIndex("UserId", "Date");
+
+                b.HasIndex("UserId", "DestinationSourceId", "Status")
+                    .HasFilter("[DestinationSourceId] IS NOT NULL");
+
+                b.HasIndex("UserId", "SourceId", "Status");
+
+                b.ToTable("Transactions", t =>
+                    {
+                        t.HasCheckConstraint("CK_Transactions_Amount", "([Type] = 'Adjustment' AND [Amount] <> 0) OR ([Type] <> 'Adjustment' AND [Amount] > 0)");
+
+                        t.HasCheckConstraint("CK_Transactions_Category", "([Type] IN ('Income', 'Expense') AND [CategoryId] IS NOT NULL) OR ([Type] IN ('Transfer', 'Adjustment') AND [CategoryId] IS NULL)");
+
+                        t.HasCheckConstraint("CK_Transactions_Destination", "([Type] = 'Transfer' AND [DestinationSourceId] IS NOT NULL AND [DestinationSourceId] <> [SourceId]) OR ([Type] <> 'Transfer' AND [DestinationSourceId] IS NULL)");
+
+                        t.HasCheckConstraint("CK_Transactions_Reversal", "([ReversalOfId] IS NULL OR ([Status] = 'Confirmed' AND [ReversedAt] IS NULL)) AND ([ReversedAt] IS NULL OR [Status] = 'Confirmed')");
+
+                        t.HasCheckConstraint("CK_Transactions_Status", "[Status] IN ('Pending', 'Confirmed', 'Canceled')");
+
+                        t.HasCheckConstraint("CK_Transactions_StatusDates", "([Status] = 'Pending' AND [ConfirmedAt] IS NULL AND [CanceledAt] IS NULL) OR ([Status] = 'Confirmed' AND [ConfirmedAt] IS NOT NULL AND [CanceledAt] IS NULL) OR ([Status] = 'Canceled' AND [ConfirmedAt] IS NULL AND [CanceledAt] IS NOT NULL)");
+
+                        t.HasCheckConstraint("CK_Transactions_Type", "[Type] IN ('Income', 'Expense', 'Transfer', 'Adjustment')");
                     });
             });
 
@@ -431,6 +524,40 @@ partial class AppDbContextModelSnapshot : ModelSnapshot
                     .WithMany()
                     .HasForeignKey("UserId")
                     .OnDelete(DeleteBehavior.Restrict);
+            });
+
+        modelBuilder.Entity("PFM.Domain.Transactions.Transaction", b =>
+            {
+                b.HasOne("PFM.Domain.Categories.Category", null)
+                    .WithMany()
+                    .HasForeignKey("CategoryId")
+                    .OnDelete(DeleteBehavior.Restrict);
+
+                b.HasOne("PFM.Domain.Transactions.Transaction", null)
+                    .WithOne()
+                    .HasForeignKey("PFM.Domain.Transactions.Transaction", "ReversalOfId")
+                    .OnDelete(DeleteBehavior.Restrict);
+
+                b.HasOne("PFM.Infrastructure.Identity.AppUser", null)
+                    .WithMany()
+                    .HasForeignKey("UserId")
+                    .OnDelete(DeleteBehavior.Restrict)
+                    .IsRequired();
+
+                b.HasOne("PFM.Domain.Accounts.FinancialSource", null)
+                    .WithMany()
+                    .HasForeignKey("UserId", "DestinationSourceId")
+                    .HasPrincipalKey("UserId", "Id")
+                    .OnDelete(DeleteBehavior.Restrict)
+                    .HasConstraintName("FK_Transactions_FinancialSources_UserId_DestinationSourceId");
+
+                b.HasOne("PFM.Domain.Accounts.FinancialSource", null)
+                    .WithMany()
+                    .HasForeignKey("UserId", "SourceId")
+                    .HasPrincipalKey("UserId", "Id")
+                    .OnDelete(DeleteBehavior.Restrict)
+                    .IsRequired()
+                    .HasConstraintName("FK_Transactions_FinancialSources_UserId_SourceId");
             });
 #pragma warning restore 612, 618
     }
