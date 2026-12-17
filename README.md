@@ -163,6 +163,17 @@ Receitas, despesas, transferências e ajustes de saldo do usuário logado. Todas
 - **Edição simultânea** do mesmo lançamento (ou dois estornos ao mesmo tempo): a segunda gravação dá `409` ("recarregue e tente de novo").
 - **No banco:** FK composta garante que lançamento e fonte têm o mesmo dono; check constraints garantem o formato de cada tipo e situação; índice único em `ReversalOfId` garante um estorno por lançamento.
 
+## Resumo mensal
+
+`GET /api/v1/reports/monthly-summary?year=2026&month=12` → `200`, só leitura, com o usuário da sessão (nunca de um parâmetro). `year` (1 a 9999) e `month` (1 a 12) são obrigatórios; fora disso, `400` com a mensagem do campo.
+
+- **Mês** pela data do lançamento (`date`), com todas as fontes consolidadas (não há filtro por fonte).
+- **Só receitas e despesas.** Transferências e ajustes não são receita nem despesa e ficam de fora; cancelados também.
+- **Realizado** (`realized`): confirmados; `result` = receitas − despesas (não é o saldo das fontes). **Previsto** (`pending`): aparece à parte e não entra no realizado nem no resultado.
+- **Estorno** conta no mês da própria data, com efeito inverso; o original continua no mês dele. Por isso, um estorno de outro mês pode deixar uma categoria ou um total do mês negativo.
+- **Categorias** em árvore (`categories.income` e `categories.expenses`), com o nome atual: `realizedDirectAmount`/`pendingDirectAmount` são o que foi lançado nela, e `realizedTotalAmount`/`pendingTotalAmount` somam as subcategorias. Os totais gerais vêm só dos valores diretos, uma vez cada. Aparecem as categorias ativas (mesmo zeradas) e as arquivadas com movimento no mês; uma principal arquivada sem movimento aparece só como nó da subcategoria que precisa ser mostrada (`isArchived` indica).
+- Calculado a cada consulta: duas consultas sem rastreamento (soma agrupada no SQL Server e categorias visíveis), sem tabela de resumo e sem saldo armazenado.
+
 ## Requisitos pendentes (obrigatórios)
 
 - **Autenticação — próximos passos:** recuperação e troca de senha; MFA por app autenticador (opcional, além do código por e-mail); serviço de e-mail de produção; envio de e-mail em segundo plano (hoje o envio acontece durante a requisição, e o tempo de resposta pode variar); checagem de senha vazada (ex.: Have I Been Pwned, k-anonymity); Data Protection de produção (chaves em volume persistente e protegidas por certificado, ver "Publicação"); cache distribuído para o limite de reenvio se houver mais de uma instância.
@@ -225,6 +236,6 @@ Em Development nada disso é exigido; fora dele a API **não sobe** se faltar al
 - [x] Fontes financeiras e categorias
 - [x] Receitas, despesas e transferências
 - [x] Saldo por fonte (atual e numa data)
-- [ ] Resumo mensal
+- [x] Resumo mensal
 - [ ] Cartão de crédito e fatura
 - [x] CI com GitHub Actions
