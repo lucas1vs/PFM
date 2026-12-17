@@ -2,6 +2,7 @@ using FluentValidation;
 using Microsoft.Extensions.DependencyInjection;
 using PFM.Application.Categories;
 using PFM.Application.FinancialSources;
+using PFM.Application.Reports;
 using PFM.Application.Transactions;
 
 namespace PFM.Application;
@@ -14,6 +15,7 @@ public static class DependencyInjection
         services.AddScoped<FinancialSourceService>();
         services.AddScoped<CategoryService>();
         services.AddScoped<TransactionService>();
+        services.AddScoped<MonthlySummaryService>();
 
         return services;
     }
