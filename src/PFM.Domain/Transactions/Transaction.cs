@@ -1,4 +1,3 @@
-using System.Text;
 using PFM.Domain.Accounts;
 using PFM.Domain.Categories;
 using PFM.Domain.Common;
@@ -322,8 +321,7 @@ public sealed class Transaction : Entity, IUserOwned
 
     private void SetSource(FinancialSource source)
     {
-        EnsureOwned(source);
-        EnsureUsable(source);
+        EntryRules.EnsureSourceUsable(UserId, source);
         if (DestinationSourceId == source.Id)
         {
             throw new DomainException("A fonte de origem e a de destino devem ser diferentes.");
@@ -334,8 +332,7 @@ public sealed class Transaction : Entity, IUserOwned
 
     private void SetDestination(FinancialSource destination)
     {
-        EnsureOwned(destination);
-        EnsureUsable(destination);
+        EntryRules.EnsureSourceUsable(UserId, destination);
         if (destination.Id == SourceId)
         {
             throw new DomainException("A fonte de origem e a de destino devem ser diferentes.");
@@ -344,32 +341,12 @@ public sealed class Transaction : Entity, IUserOwned
         DestinationSourceId = destination.Id;
     }
 
-    private void SetCategory(Category category, Category? parent)
-    {
-        if (!category.IsGlobal && category.UserId != UserId)
-        {
-            throw new DomainException("A categoria não pertence ao usuário.");
-        }
-
-        var expected = Type == TransactionType.Income ? CategoryKind.Income : CategoryKind.Expense;
-        if (category.Kind != expected)
-        {
-            throw new DomainException(Type == TransactionType.Income
-                ? "Receita exige uma categoria de receita."
-                : "Despesa exige uma categoria de despesa.");
-        }
-
-        if (!category.IsUsableForNewEntries(parent))
-        {
-            throw new DomainException("A categoria está arquivada (ou a categoria principal dela está) e não recebe lançamentos novos.");
-        }
-
-        CategoryId = category.Id;
-    }
+    private void SetCategory(Category category, Category? parent) =>
+        CategoryId = EntryRules.EnsureCategoryUsable(UserId, Type, category, parent);
 
     private void SetValues(decimal amount, DateOnly date, string? description)
     {
-        Amount = ValidAmount(amount);
+        Amount = EntryRules.ValidAmount(Type, amount);
         Date = date;
         Description = Text(description);
     }
@@ -391,44 +368,7 @@ public sealed class Transaction : Entity, IUserOwned
         ConfirmedAt = now.ToUniversalTime();
     }
 
-    private decimal ValidAmount(decimal amount)
-    {
-        if (Type == TransactionType.Adjustment ? amount == 0m : amount <= 0m)
-        {
-            throw new DomainException(Type == TransactionType.Adjustment
-                ? "O valor do ajuste não pode ser zero."
-                : "O valor deve ser maior que zero.");
-        }
-
-        // Comparação explícita com os dois limites (sem Math.Abs): vale para qualquer decimal, inclusive decimal.MinValue.
-        if (amount > MaxAmount || amount < -MaxAmount)
-        {
-            throw new DomainException(AmountOutOfRangeMessage);
-        }
-
-        if (decimal.Round(amount, 2) != amount)
-        {
-            throw new DomainException("O valor deve ter no máximo 2 casas decimais.");
-        }
-
-        return amount;
-    }
-
-    private void EnsureOwned(FinancialSource source)
-    {
-        if (source.UserId != UserId)
-        {
-            throw new DomainException("A fonte financeira não pertence ao usuário.");
-        }
-    }
-
-    private static void EnsureUsable(FinancialSource source)
-    {
-        if (!source.IsUsableForNewEntries())
-        {
-            throw new DomainException($"A fonte financeira \"{source.Name}\" está arquivada e não recebe lançamentos novos.");
-        }
-    }
+    private static void EnsureUsable(FinancialSource source) => EntryRules.EnsureUsable(source);
 
     private void EnsureSameSources(FinancialSource source, FinancialSource? destination)
     {
@@ -447,16 +387,5 @@ public sealed class Transaction : Entity, IUserOwned
     }
 
     /// <summary>Descrição opcional: NFC, sem espaços nas pontas, vazia vira <c>null</c>, até 200 caracteres.</summary>
-    private static string? Text(string? value)
-    {
-        var trimmed = value?.Normalize(NormalizationForm.FormC).Trim();
-        if (string.IsNullOrEmpty(trimmed))
-        {
-            return null;
-        }
-
-        return trimmed.Length <= DescriptionMaxLength
-            ? trimmed
-            : throw new DomainException($"Descrição deve ter no máximo {DescriptionMaxLength} caracteres.");
-    }
+    private static string? Text(string? value) => EntryRules.Text(value);
 }

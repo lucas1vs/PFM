@@ -44,17 +44,18 @@ tests/
   | operação não permitida sobre um registro visível (ex.: alterar categoria global) | `403` |
   | registro inexistente ou de outro usuário (inclusive dono forjado: `OwnershipViolationException` ou `DbUpdateConcurrencyException`) | `404`, sem revelar qual dos dois |
   | nome duplicado (checagem do caso de uso, ou erro 2601/2627 nos índices únicos de nome de `FinancialSources` e `Categories`) | `409` |
-  | edição simultânea de um registro com versão (`rowversion`, hoje os lançamentos), ou segundo estorno do mesmo lançamento (índice `IX_Transactions_ReversalOfId`) | `409` |
+  | edição simultânea de um registro com versão (`rowversion`: lançamentos e recorrências), segundo estorno do mesmo lançamento (índice `IX_Transactions_ReversalOfId`) ou geração simultânea da mesma ocorrência (índices `IX_RecurrenceOccurrences_RecurrenceId_ScheduledDate` e `IX_RecurrenceOccurrences_TransactionId`) | `409` |
   | regra de negócio (ex.: arquivar o que já está arquivado) | `422` com a mensagem da regra |
   | qualquer outro erro | `500` genérico com `traceId` |
 - Índice único de outras tabelas (ex.: e-mail em `AspNetUsers` num cadastro simultâneo) continua `500`: o `/register` nunca revela que um e-mail existe. A lista dos índices que viram `409` é conferida por teste contra o modelo do EF Core.
-- `DbUpdateConcurrencyException`: em entidade sem versão (fontes e categorias, onde o único token é o `UserId`) a falha só acontece com dono forjado e vira `404`; em entidade com `rowversion` (lançamentos) é edição simultânea de verdade e vira `409` ("recarregue e tente de novo").
+- `DbUpdateConcurrencyException`: em entidade sem versão (fontes e categorias, onde o único token é o `UserId`) a falha só acontece com dono forjado e vira `404`; em entidade com `rowversion` (lançamentos e recorrências) é edição simultânea de verdade e vira `409` ("recarregue e tente de novo").
 - Enums trafegam como texto, no JSON (`"BankAccount"`, `"Expense"`) e na query string ou rota (`?kind=Expense`), sem diferenciar maiúsculas; número (`?kind=2`) ou valor inexistente dá `400` com `"Valor inválido."` no campo.
 - Nenhum projeto (Domain, Application, Infrastructure, API) usa operações em lote (`ExecuteUpdate`/`ExecuteDelete`), SQL cru (`FromSql`/`ExecuteSql`/`SqlQuery`) nem `IgnoreQueryFilters()` fora das exceções abaixo: isso contornaria o isolamento por usuário, a proteção de dono e as validações do `SaveChanges`. Um teste de arquitetura lê o IL dos quatro projetos e falha se aparecer uma chamada nova, ou se uma exceção listada deixar de existir. **Exceções ao isolamento** (cada uma com testes próprios):
   - `AppUserManager.AccessFailedAsync` → `ExecuteUpdateAsync`: contagem atômica de tentativas erradas de login (`AspNetUsers` não tem filtro por usuário).
   - `AppDbContext.ParentsQuery` → `IgnoreQueryFilters`: validar a hierarquia de categorias só em operação de sistema (seed das globais); para o usuário, o filtro vale.
 
   Para incluir uma exceção nova: justificativa em `DataAccessArchitectureTests.AllowedExceptions`, testes do comportamento e esta lista.
+- Fora do domínio, lançamento só é criado, editado, confirmado, cancelado ou estornado pelo `TransactionService` (outro teste de arquitetura confere pelo IL). As recorrências usam os métodos `Prepare*` dele, para não duplicar regra de lançamento.
 
 
 ## Autenticação
@@ -174,6 +175,34 @@ Receitas, despesas, transferências e ajustes de saldo do usuário logado. Todas
 - **Categorias** em árvore (`categories.income` e `categories.expenses`), com o nome atual: `realizedDirectAmount`/`pendingDirectAmount` são o que foi lançado nela, e `realizedTotalAmount`/`pendingTotalAmount` somam as subcategorias. Os totais gerais vêm só dos valores diretos, uma vez cada. Aparecem as categorias ativas (mesmo zeradas) e as arquivadas com movimento no mês; uma principal arquivada sem movimento aparece só como nó da subcategoria que precisa ser mostrada (`isArchived` indica).
 - Calculado a cada consulta: duas consultas sem rastreamento (soma agrupada no SQL Server e categorias visíveis), sem tabela de resumo e sem saldo armazenado.
 
+## Recorrências
+
+Receitas e despesas que se repetem (salário, aluguel, assinaturas). Cada data da regra vira um **lançamento previsto comum**, criado pelo mesmo caminho do `POST /transactions`; confirmar, cancelar e editar usam o fluxo de lançamentos. Todas as rotas exigem login (e `X-CSRF-TOKEN` nas que alteram dados); recorrência ou ocorrência de outro usuário dá `404`.
+
+| Rota | Resposta |
+|---|---|
+| `GET /api/v1/recurrences?status=` | `200`, lista (`Active`, `Paused`, `Ended`) |
+| `GET /api/v1/recurrences/{id}` | `200` |
+| `POST /api/v1/recurrences` | `{ type, amount, description?, sourceId, categoryId, frequency, startDate, endDate? }` → `201`, já com as ocorrências geradas |
+| `PATCH /api/v1/recurrences/{id}` | só os campos enviados (`removeEndDate: true` tira a data final; `applyToPending: true` leva a mudança às previstas elegíveis) → `200` |
+| `POST /api/v1/recurrences/{id}/pause` · `/end` | `{ cancelPending? }` (opcional) → `200` |
+| `POST /api/v1/recurrences/{id}/resume` | `200` |
+| `POST /api/v1/recurrences/generate` | `200` `{ generated, blocked[] }`: mantém a janela de todas as recorrências ativas (o front chama ao abrir) |
+| `GET /api/v1/recurrences/{id}/occurrences?from=&to=` | `200`, por data programada, com o lançamento de cada uma |
+| `GET` · `PATCH /api/v1/recurrences/{id}/occurrences/{occurrenceId}` | `PATCH` edita o previsto (`amount`, `date`, `description`, `sourceId`, `categoryId`): mudar `date` antecipa ou adia |
+| `POST .../occurrences/{occurrenceId}/confirm` · `/cancel` · `/skip` | `200` (ignorar cancela o previsto e marca a ocorrência) |
+| `POST /api/v1/recurrences/{id}/skips` | `{ date }` → `201`: ignora uma data futura antes de ela ser gerada |
+
+- **Tipos e frequências:** só `Income` ou `Expense` (categoria do mesmo tipo, sua ou global, ativa); `Daily`, `Weekly`, `Monthly`, `Yearly`, sempre contadas a partir da data inicial (dia 31 vira o último dia dos meses curtos; 29/02 vira 28/02 nos anos não bissextos, sem "andar" nos meses seguintes).
+- **Janela:** cada geração cria as atrasadas desde a data inicial válida (até 1 ano no passado, respeitando pausas e data final) e as próximas até hoje + 29 dias, como previstas. Atrasada continua prevista até o usuário confirmar. Cada data tem no máximo uma ocorrência (índice único), e uma data já processada nunca é gerada de novo, nem depois de ignorada ou cancelada.
+- **Datas:** a ocorrência guarda a data programada (fixa); o lançamento tem a data financeira (`date`), que é a que o saldo e o resumo mensal usam. Confirmar não muda a data; a tabela de lançamentos não ganhou colunas.
+- **Previstas já geradas nunca mudam sozinhas.** Só com `applyToPending` (editar) ou `cancelPending` (pausar/encerrar), e só as elegíveis: ainda previstas, com data programada a partir de hoje e sem edição individual (o lançamento está como a regra o gerou).
+- **Mudar a frequência ou a data inicial** exige nova data inicial a partir de hoje; a geração recomeça dela.
+- **Pausa:** o período pausado não é gerado; ao reativar, recomeça no dia da reativação. **Encerrar** é definitivo.
+- **Fonte ou categoria arquivada:** a geração pula a recorrência sem avançar, e o `generate` avisa em `blocked`; nada é pausado automaticamente. Ao desarquivar, a próxima geração recupera o que faltou. Pausar ou encerrar com vencidas a gerar, ou reativar, enquanto a geração está bloqueada dá `422` e não muda nada (situação, cursor, ocorrências e lançamentos).
+- **Atomicidade e concorrência:** criar, editar, reativar e cada recorrência do `generate` gravam tudo num único `SaveChanges` (lançamentos, ocorrências e cursor): ou tudo, ou nada. No `generate`, cada recorrência roda num escopo novo; se outra geração gravou antes, tenta uma única vez mais num escopo novo e, se falhar de novo, responde `409` (nunca sucesso sem gravar).
+- **No banco:** tabelas `Recurrences` e `RecurrenceOccurrences`; FKs compostas garantem o mesmo dono para recorrência, fonte, ocorrência e lançamento; `rowversion` na recorrência.
+
 ## Requisitos pendentes (obrigatórios)
 
 - **Autenticação — próximos passos:** recuperação e troca de senha; MFA por app autenticador (opcional, além do código por e-mail); serviço de e-mail de produção; envio de e-mail em segundo plano (hoje o envio acontece durante a requisição, e o tempo de resposta pode variar); checagem de senha vazada (ex.: Have I Been Pwned, k-anonymity); Data Protection de produção (chaves em volume persistente e protegidas por certificado, ver "Publicação"); cache distribuído para o limite de reenvio se houver mais de uma instância.
@@ -237,5 +266,6 @@ Em Development nada disso é exigido; fora dele a API **não sobe** se faltar al
 - [x] Receitas, despesas e transferências
 - [x] Saldo por fonte (atual e numa data)
 - [x] Resumo mensal
+- [x] Recorrências (receitas e despesas que se repetem)
 - [ ] Cartão de crédito e fatura
 - [x] CI com GitHub Actions
