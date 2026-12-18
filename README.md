@@ -199,7 +199,7 @@ Receitas e despesas que se repetem (salário, aluguel, assinaturas). Cada data d
 - **Previstas já geradas nunca mudam sozinhas.** Só com `applyToPending` (editar) ou `cancelPending` (pausar/encerrar), e só as elegíveis: ainda previstas, com data programada a partir de hoje e sem edição individual (o lançamento está como a regra o gerou).
 - **Mudar a frequência ou a data inicial** exige nova data inicial a partir de hoje; a geração recomeça dela.
 - **Pausa:** o período pausado não é gerado; ao reativar, recomeça no dia da reativação. **Encerrar** é definitivo.
-- **Fonte ou categoria arquivada:** a geração pula a recorrência sem avançar, e o `generate` avisa em `blocked`; nada é pausado automaticamente. Ao desarquivar, a próxima geração recupera o que faltou.
+- **Fonte ou categoria arquivada:** a geração pula a recorrência sem avançar, e o `generate` avisa em `blocked`; nada é pausado automaticamente. Ao desarquivar, a próxima geração recupera o que faltou. Pausar ou encerrar com vencidas a gerar, ou reativar, enquanto a geração está bloqueada dá `422` e não muda nada (situação, cursor, ocorrências e lançamentos).
 - **Atomicidade e concorrência:** criar, editar, reativar e cada recorrência do `generate` gravam tudo num único `SaveChanges` (lançamentos, ocorrências e cursor): ou tudo, ou nada. No `generate`, cada recorrência roda num escopo novo; se outra geração gravou antes, tenta uma única vez mais num escopo novo e, se falhar de novo, responde `409` (nunca sucesso sem gravar).
 - **No banco:** tabelas `Recurrences` e `RecurrenceOccurrences`; FKs compostas garantem o mesmo dono para recorrência, fonte, ocorrência e lançamento; `rowversion` na recorrência.
 

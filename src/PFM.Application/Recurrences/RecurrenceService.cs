@@ -34,6 +34,10 @@ public sealed class RecurrenceService(
 {
     public const string ArchivedSourceReason = "A fonte financeira está arquivada.";
     public const string ArchivedCategoryReason = "A categoria está arquivada (ou a categoria principal dela está).";
+    public const string BlockedStopMessage =
+        "Há ocorrências vencidas a gerar e a geração está bloqueada; desarquive e tente de novo antes de pausar ou encerrar.";
+    public const string BlockedResumeMessage =
+        "A geração está bloqueada; desarquive e tente de novo para reativar a recorrência.";
 
     // ---------- Recorrências ----------
 
@@ -102,7 +106,8 @@ public sealed class RecurrenceService(
 
     /// <summary>
     /// Gera as devidas até hoje (nenhuma atrasada anterior à pausa se perde) e para de gerar. As ocorrências futuras
-    /// já criadas ficam como estão; com <c>cancelPending</c>, as previstas elegíveis são canceladas.
+    /// já criadas ficam como estão; com <c>cancelPending</c>, as previstas elegíveis são canceladas. Se houver vencidas
+    /// a gerar e a geração estiver bloqueada (fonte ou categoria arquivada), responde 422 e nada muda.
     /// </summary>
     public Task<RecurrenceResponse> PauseAsync(Guid id, RecurrenceStopRequest request, CancellationToken cancellationToken = default) =>
         StopAsync(id, request, (recurrence, now) => recurrence.Pause(now), cancellationToken);
@@ -111,13 +116,23 @@ public sealed class RecurrenceService(
     public Task<RecurrenceResponse> EndAsync(Guid id, RecurrenceStopRequest request, CancellationToken cancellationToken = default) =>
         StopAsync(id, request, (recurrence, now) => recurrence.End(now), cancellationToken);
 
-    /// <summary>Volta a gerar a partir de hoje (as datas da pausa ficam de fora) e já gera as próximas.</summary>
+    /// <summary>
+    /// Volta a gerar a partir de hoje (as datas da pausa ficam de fora) e já gera as próximas. Geração bloqueada (fonte
+    /// ou categoria arquivada): 422, e a recorrência continua pausada.
+    /// </summary>
     public async Task<RecurrenceResponse> ResumeAsync(Guid id, CancellationToken cancellationToken = default)
     {
         var (today, now) = Clock();
         var recurrence = await FindAsync(id, cancellationToken);
         recurrence.Resume(today, now);
-        await StageGenerationAsync(db, transactions, recurrence, Recurrence.WindowEnd(today), now, cancellationToken);
+        var outcome = await StageGenerationAsync(db, transactions, recurrence, Recurrence.WindowEnd(today), now, cancellationToken);
+        if (outcome.Blocked is { } blocked)
+        {
+            // Nada foi gravado: a exceção sai antes do SaveChanges, e o contexto da requisição (com a reativação só
+            // em memória) é descartado. No banco, a recorrência continua pausada e com o mesmo cursor.
+            throw new DomainException($"{blocked.Reason} {BlockedResumeMessage}");
+        }
+
         await db.SaveChangesAsync(cancellationToken);
         return RecurrenceResponse.From(recurrence);
     }
@@ -351,7 +366,14 @@ public sealed class RecurrenceService(
             throw new DomainException(Recurrence.EndedIsFinalMessage);
         }
 
-        await StageGenerationAsync(db, transactions, recurrence, today, now, cancellationToken);
+        // Antes de parar, as vencidas até hoje precisam ser geradas. Bloqueada (fonte ou categoria arquivada), a
+        // operação para aqui: nada foi preparado, o cursor não andou e a exceção sai antes do SaveChanges.
+        var outcome = await StageGenerationAsync(db, transactions, recurrence, today, now, cancellationToken);
+        if (outcome.Blocked is { } blocked)
+        {
+            throw new DomainException($"{blocked.Reason} {BlockedStopMessage}");
+        }
+
         var current = Snapshot.Of(recurrence);
         stop(recurrence, now);
 

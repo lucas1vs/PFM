@@ -557,6 +557,70 @@ public sealed class RecurrencesEndpointsTests(SqlServerFixture database) : IAsyn
         Assert.Equal(Today.AddDays(29), (await GetAsync(_alice, created.Id)).GeneratedThrough);
     }
 
+    public static TheoryData<string, string> StopsWithArchived => new()
+    {
+        { "pause", "source" }, { "pause", "category" }, { "end", "source" }, { "end", "category" },
+    };
+
+    [Theory]
+    [MemberData(nameof(StopsWithArchived))]
+    public async Task PausarOuEncerrar_ComGeracaoVencidaBloqueada_Responde422ENaoMudaNada(string action, string archived)
+    {
+        var category = await CreateCategoryAsync(_alice, new { name = "Assinaturas", kind = "Expense" });
+        var created = await CreateAsync(_alice, Daily(category: category));
+        _clock.AdvanceDays(35); // vencidas a gerar: Today+30..Today+35
+        await ArchiveAsync(archived == "source" ? $"/api/v1/financial-sources/{_bank}" : $"/api/v1/categories/{category}");
+        var before = await PersistedAsync(created.Id);
+
+        using var response = await _alice.Client.PostAsJsonAsync($"{Route}/{created.Id}/{action}", new { cancelPending = true });
+
+        await AssertDetailAsync(response, HttpStatusCode.UnprocessableEntity,
+            $"{Reason(archived)} {RecurrenceService.BlockedStopMessage}");
+        var after = await PersistedAsync(created.Id);
+        Assert.Equal(before, after);
+        Assert.Equal((RecurrenceStatus.Active, (DateOnly?)Today.AddDays(29), 30, 30, 30), after);
+    }
+
+    [Theory]
+    [InlineData("source")]
+    [InlineData("category")]
+    public async Task Reativar_ComGeracaoBloqueada_Responde422EContinuaPausada(string archived)
+    {
+        var category = await CreateCategoryAsync(_alice, new { name = "Assinaturas", kind = "Expense" });
+        var created = await CreateAsync(_alice, Daily(category: category));
+        await PostAsync<RecurrenceResponse>($"{Route}/{created.Id}/pause", null, HttpStatusCode.OK);
+        _clock.AdvanceDays(5); // a reativação geraria Today+30..Today+34
+        await ArchiveAsync(archived == "source" ? $"/api/v1/financial-sources/{_bank}" : $"/api/v1/categories/{category}");
+        var before = await PersistedAsync(created.Id);
+
+        using var response = await _alice.Client.PostAsync($"{Route}/{created.Id}/resume", null);
+
+        await AssertDetailAsync(response, HttpStatusCode.UnprocessableEntity,
+            $"{Reason(archived)} {RecurrenceService.BlockedResumeMessage}");
+        var after = await PersistedAsync(created.Id);
+        Assert.Equal(before, after);
+        Assert.Equal((RecurrenceStatus.Paused, (DateOnly?)Today.AddDays(29), 30, 30, 30), after);
+
+        // Desarquivada, a reativação funciona e gera a janela a partir de hoje.
+        await ArchiveAsync(archived == "source" ? $"/api/v1/financial-sources/{_bank}" : $"/api/v1/categories/{category}", "unarchive");
+        var resumed = await PostAsync<RecurrenceResponse>($"{Route}/{created.Id}/resume", null, HttpStatusCode.OK);
+        Assert.Equal((RecurrenceStatus.Active, (DateOnly?)Today.AddDays(34)), (resumed.Status, resumed.GeneratedThrough));
+        Assert.Equal(35, (await PersistedAsync(created.Id)).Occurrences);
+    }
+
+    [Fact]
+    public async Task PausarComFonteArquivada_SemVencidasAGerar_Pausa()
+    {
+        // Bloqueio só importa quando há o que gerar: sem vencidas, pausar não perde nada.
+        var created = await CreateAsync(_alice, Daily());
+        await ArchiveAsync($"/api/v1/financial-sources/{_bank}");
+
+        var paused = await PostAsync<RecurrenceResponse>($"{Route}/{created.Id}/pause", null, HttpStatusCode.OK);
+
+        Assert.Equal(RecurrenceStatus.Paused, paused.Status);
+        Assert.Equal(RecurrenceStatus.Paused, (await PersistedAsync(created.Id)).Status);
+    }
+
     // ---------- Isolamento ----------
 
     [Fact]
@@ -706,6 +770,29 @@ public sealed class RecurrencesEndpointsTests(SqlServerFixture database) : IAsyn
     private async Task<decimal> BalanceAsync() =>
         (await ReadAsync<FinancialSourceBalanceResponse>(
             await _alice.Client.GetAsync($"/api/v1/financial-sources/{_bank}/balance"), HttpStatusCode.OK)).Balance;
+
+    private async Task ArchiveAsync(string resource, string action = "archive")
+    {
+        using var response = await _alice.Client.PostAsync($"{resource}/{action}", null);
+        Assert.True(response.StatusCode == HttpStatusCode.NoContent, await response.Content.ReadAsStringAsync());
+    }
+
+    private static string Reason(string archived) =>
+        archived == "source" ? RecurrenceService.ArchivedSourceReason : RecurrenceService.ArchivedCategoryReason;
+
+    /// <summary>
+    /// Estado gravado no banco (não a resposta da API): situação e cursor da recorrência, ocorrências, lançamentos
+    /// da Alice e quantos deles continuam previstos.
+    /// </summary>
+    private async Task<(RecurrenceStatus Status, DateOnly? Cursor, int Occurrences, int Transactions, int Pending)> PersistedAsync(Guid recurrenceId)
+    {
+        await using var context = database.CreateContext(_aliceId);
+        var recurrence = await context.Recurrences.AsNoTracking().SingleAsync(r => r.Id == recurrenceId);
+        return (recurrence.Status, recurrence.GeneratedThrough,
+            await context.RecurrenceOccurrences.CountAsync(o => o.RecurrenceId == recurrenceId),
+            await context.Transactions.CountAsync(),
+            await context.Transactions.CountAsync(t => t.Status == TransactionStatus.Pending));
+    }
 
     /// <summary>Lançamentos da Alice no banco (pelo filtro de usuário).</summary>
     private async Task<int> CountTransactionsAsync()
