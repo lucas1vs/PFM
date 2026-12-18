@@ -609,6 +609,24 @@ public sealed class RecurrencesEndpointsTests(SqlServerFixture database) : IAsyn
     }
 
     [Fact]
+    public async Task PausarDepoisDeDesarquivar_GeraAsVencidasEPausa_SemPerderNenhuma()
+    {
+        var created = await CreateAsync(_alice, Daily());
+        _clock.AdvanceDays(35); // vencidas a gerar: Today+30..Today+35
+        await ArchiveAsync($"/api/v1/financial-sources/{_bank}");
+        using (var blocked = await _alice.Client.PostAsync($"{Route}/{created.Id}/pause", null))
+        {
+            Assert.Equal(HttpStatusCode.UnprocessableEntity, blocked.StatusCode);
+        }
+
+        await ArchiveAsync($"/api/v1/financial-sources/{_bank}", "unarchive");
+        await PostAsync<RecurrenceResponse>($"{Route}/{created.Id}/pause", null, HttpStatusCode.OK);
+
+        Assert.Equal((RecurrenceStatus.Paused, (DateOnly?)Today.AddDays(35), 36, 36, 36), await PersistedAsync(created.Id));
+        Assert.Equal(Enumerable.Range(0, 36).Select(Today.AddDays), (await OccurrencesAsync(_alice, created.Id)).Select(o => o.ScheduledDate));
+    }
+
+    [Fact]
     public async Task PausarComFonteArquivada_SemVencidasAGerar_Pausa()
     {
         // Bloqueio só importa quando há o que gerar: sem vencidas, pausar não perde nada.
