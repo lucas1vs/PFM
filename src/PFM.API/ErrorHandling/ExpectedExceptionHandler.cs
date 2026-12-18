@@ -20,6 +20,7 @@ namespace PFM.API.ErrorHandling;
 /// edição simultânea de verdade. O dono forjado nunca chega aqui, porque o serviço só carrega registros do
 /// usuário (filtro global) e o SaveChanges recusa dono diferente antes;</item>
 /// <item>violação do índice único de estorno (<c>IX_Transactions_ReversalOfId</c>) → 409 "já foi estornado";</item>
+/// <item>violação dos índices únicos das ocorrências de recorrência → 409 (geração simultânea);</item>
 /// <item><see cref="DuplicateNameException"/> e violação (2601/2627) de um dos índices únicos de nome de
 /// <c>FinancialSources</c> e <c>Categories</c> → 409. Índice único de outras tabelas (ex.: e-mail em AspNetUsers
 /// num cadastro simultâneo) continua 500: o /register nunca pode revelar que o e-mail existe;</item>
@@ -39,9 +40,20 @@ internal sealed class ExpectedExceptionHandler(
     public const string ConcurrentEditTitle = "O registro foi alterado por outra requisição.";
     public const string ConcurrentEditDetail = "Recarregue o registro e tente de novo.";
     public const string AlreadyReversedDetail = "O lançamento já foi estornado.";
+    public const string ConcurrentGenerationDetail = "A recorrência foi atualizada por outra requisição. Tente de novo.";
 
     /// <summary>Índice único que impede estornar o mesmo lançamento duas vezes (conferido por teste).</summary>
     public const string ReversalIndex = "IX_Transactions_ReversalOfId";
+
+    /// <summary>
+    /// Índices únicos das ocorrências de recorrência: a mesma data (ou o mesmo lançamento) gravada por duas
+    /// gerações ao mesmo tempo. O gerador já tenta de novo uma vez; se ainda assim colidir, 409 (conferido por teste).
+    /// </summary>
+    public static readonly IReadOnlySet<string> OccurrenceIndexes = new HashSet<string>(StringComparer.Ordinal)
+    {
+        "IX_RecurrenceOccurrences_RecurrenceId_ScheduledDate",
+        "IX_RecurrenceOccurrences_TransactionId",
+    };
 
     /// <summary>Erros do SQL Server para chave duplicada: 2601 (índice único) e 2627 (constraint UNIQUE/PK).</summary>
     private static readonly int[] UniqueViolationNumbers = [2601, 2627];
@@ -98,6 +110,8 @@ internal sealed class ExpectedExceptionHandler(
         DuplicateNameException => Problem(StatusCodes.Status409Conflict, DuplicateNameTitle, exception.Message),
         DbUpdateException update when IsUniqueViolation(update, ReversalIndex) =>
             Problem(StatusCodes.Status409Conflict, ConcurrentEditTitle, AlreadyReversedDetail),
+        DbUpdateException update when OccurrenceIndexes.Any(index => IsUniqueViolation(update, index)) =>
+            Problem(StatusCodes.Status409Conflict, ConcurrentEditTitle, ConcurrentGenerationDetail),
         DbUpdateException update when IsDuplicateNameViolation(update) =>
             Problem(StatusCodes.Status409Conflict, DuplicateNameTitle, detail: null),
         DomainException => Problem(StatusCodes.Status422UnprocessableEntity, BusinessRuleTitle, exception.Message),

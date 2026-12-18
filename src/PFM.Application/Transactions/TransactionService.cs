@@ -74,6 +74,18 @@ public sealed class TransactionService(
 
     public async Task<TransactionResponse> CreateAsync(CreateTransactionRequest request, CancellationToken cancellationToken = default)
     {
+        var transaction = await PrepareCreateAsync(request, cancellationToken);
+        await db.SaveChangesAsync(cancellationToken);
+        return TransactionResponse.From(transaction);
+    }
+
+    /// <summary>
+    /// Tudo o que o <see cref="CreateAsync"/> faz, menos gravar: valida, carrega fonte e categoria, aplica o
+    /// domínio e deixa o lançamento novo no contexto. Para quem precisa gravar junto com outras mudanças
+    /// (ex.: geração de recorrências) num único SaveChanges, sem um segundo caminho de regra.
+    /// </summary>
+    internal async Task<Transaction> PrepareCreateAsync(CreateTransactionRequest request, CancellationToken cancellationToken)
+    {
         await createValidator.ValidateAndThrowAsync(request, cancellationToken);
 
         var (today, now) = Clock();
@@ -93,8 +105,7 @@ public sealed class TransactionService(
         };
 
         db.Transactions.Add(transaction);
-        await db.SaveChangesAsync(cancellationToken);
-        return TransactionResponse.From(transaction);
+        return transaction;
     }
 
     /// <summary>
@@ -105,6 +116,14 @@ public sealed class TransactionService(
     /// Cancelado: nada muda.
     /// </summary>
     public async Task<TransactionResponse> UpdateAsync(Guid id, UpdateTransactionRequest request, CancellationToken cancellationToken = default)
+    {
+        var transaction = await PrepareUpdateAsync(id, request, cancellationToken);
+        await db.SaveChangesAsync(cancellationToken);
+        return TransactionResponse.From(transaction);
+    }
+
+    /// <summary>Tudo o que o <see cref="UpdateAsync"/> faz, menos gravar (ver <see cref="PrepareCreateAsync"/>).</summary>
+    internal async Task<Transaction> PrepareUpdateAsync(Guid id, UpdateTransactionRequest request, CancellationToken cancellationToken)
     {
         await updateValidator.ValidateAndThrowAsync(request, cancellationToken);
 
@@ -152,8 +171,7 @@ public sealed class TransactionService(
             }
         }
 
-        await db.SaveChangesAsync(cancellationToken);
-        return TransactionResponse.From(transaction);
+        return transaction;
     }
 
     public async Task<TransactionResponse> ConfirmAsync(Guid id, CancellationToken cancellationToken = default)
@@ -170,10 +188,17 @@ public sealed class TransactionService(
 
     public async Task<TransactionResponse> CancelAsync(Guid id, CancellationToken cancellationToken = default)
     {
-        var transaction = await FindAsync(id, cancellationToken);
-        transaction.Cancel(timeProvider.GetUtcNow());
+        var transaction = await PrepareCancelAsync(id, cancellationToken);
         await db.SaveChangesAsync(cancellationToken);
         return TransactionResponse.From(transaction);
+    }
+
+    /// <summary>Tudo o que o <see cref="CancelAsync"/> faz, menos gravar (ver <see cref="PrepareCreateAsync"/>).</summary>
+    internal async Task<Transaction> PrepareCancelAsync(Guid id, CancellationToken cancellationToken)
+    {
+        var transaction = await FindAsync(id, cancellationToken);
+        transaction.Cancel(timeProvider.GetUtcNow());
+        return transaction;
     }
 
     /// <summary>Estorna um confirmado e devolve o estorno (lançamento novo, ligado ao original).</summary>
@@ -206,12 +231,12 @@ public sealed class TransactionService(
     }
 
     /// <summary>Fonte do usuário (a de outro usuário não aparece: 404).</summary>
-    private async Task<FinancialSource> SourceAsync(Guid id, CancellationToken cancellationToken) =>
+    internal async Task<FinancialSource> SourceAsync(Guid id, CancellationToken cancellationToken) =>
         await db.FinancialSources.AsNoTracking().SingleOrDefaultAsync(s => s.Id == id, cancellationToken)
         ?? throw new NotFoundException("Fonte financeira não encontrada.");
 
     /// <summary>Categoria visível (do usuário ou global) e, se for subcategoria, a principal dela.</summary>
-    private async Task<(Category Category, Category? Parent)> CategoryAsync(Guid id, CancellationToken cancellationToken)
+    internal async Task<(Category Category, Category? Parent)> CategoryAsync(Guid id, CancellationToken cancellationToken)
     {
         var category = await db.Categories.AsNoTracking().SingleOrDefaultAsync(c => c.Id == id, cancellationToken)
             ?? throw new NotFoundException("Categoria não encontrada.");

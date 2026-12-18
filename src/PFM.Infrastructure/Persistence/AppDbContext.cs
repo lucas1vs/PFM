@@ -7,6 +7,7 @@ using PFM.Application.Common.Persistence;
 using PFM.Domain.Accounts;
 using PFM.Domain.Categories;
 using PFM.Domain.Common;
+using PFM.Domain.Recurrences;
 using PFM.Domain.Transactions;
 using PFM.Infrastructure.Identity;
 
@@ -37,6 +38,10 @@ public sealed class AppDbContext(DbContextOptions<AppDbContext> options, ICurren
     public DbSet<Category> Categories => Set<Category>();
 
     public DbSet<Transaction> Transactions => Set<Transaction>();
+
+    public DbSet<Recurrence> Recurrences => Set<Recurrence>();
+
+    public DbSet<RecurrenceOccurrence> RecurrenceOccurrences => Set<RecurrenceOccurrence>();
 
     /// <summary>
     /// Lido pelo EF Core a cada consulta (parametrizado por instância do contexto).
@@ -239,10 +244,17 @@ public sealed class AppDbContext(DbContextOptions<AppDbContext> options, ICurren
             .Select(e => e.Entity.Id)
             .ToHashSet();
 
-        return ChangeTracker.Entries<Transaction>()
+        var fromTransactions = ChangeTracker.Entries<Transaction>()
             .Where(e => e.State == EntityState.Added || (e.State == EntityState.Modified && e.Property(t => t.CategoryId).IsModified))
             .Select(e => e.Entity.CategoryId)
-            .OfType<Guid>()
+            .OfType<Guid>();
+
+        // A categoria de uma recorrência segue a mesma regra (FK simples, dono conferido aqui).
+        var fromRecurrences = ChangeTracker.Entries<Recurrence>()
+            .Where(e => e.State == EntityState.Added || (e.State == EntityState.Modified && e.Property(r => r.CategoryId).IsModified))
+            .Select(e => e.Entity.CategoryId);
+
+        return fromTransactions.Concat(fromRecurrences)
             .Where(id => !addedCategories.Contains(id))
             .Distinct()
             .ToList();
@@ -260,7 +272,7 @@ public sealed class AppDbContext(DbContextOptions<AppDbContext> options, ICurren
         if (requested.Except(visible).Any())
         {
             throw new OwnershipViolationException(
-                "Gravação de Transaction recusada: a categoria não existe ou não é visível ao usuário.");
+                "Gravação de lançamento ou recorrência recusada: a categoria não existe ou não é visível ao usuário.");
         }
     }
 

@@ -2,6 +2,7 @@ using System.Reflection;
 using System.Reflection.Emit;
 using Microsoft.EntityFrameworkCore;
 using PFM.Domain.Categories;
+using PFM.Domain.Transactions;
 
 namespace PFM.Tests.Architecture;
 
@@ -87,6 +88,40 @@ public sealed class DataAccessArchitectureTests
         Assert.Contains(new Call(bypass, "Bypass", "FromSqlRaw"), violations);
         Assert.Contains(new Call(bypass, "Bypass", "ExecuteDeleteAsync"), violations); // dentro da máquina de estado
         Assert.Contains(new Call(bypass, "Lambda", "ExecuteSqlRawAsync"), violations); // dentro de uma lambda
+    }
+
+    /// <summary>
+    /// Regras dos lançamentos num lugar só: fora do domínio, lançamento só é criado, editado, confirmado,
+    /// cancelado ou estornado pelo <c>TransactionService</c>. As recorrências usam os métodos <c>Prepare*</c> dele,
+    /// nunca o domínio do lançamento direto (para não duplicar validação, carga de fonte e categoria).
+    /// </summary>
+    [Fact]
+    public void LancamentosSoMudamPeloTransactionService()
+    {
+        string[] mutators =
+        [
+            nameof(Transaction.CreateIncomeOrExpense), nameof(Transaction.CreateTransfer),
+            nameof(Transaction.CreateAdjustment), nameof(Transaction.EditPending),
+            nameof(Transaction.Confirm), nameof(Transaction.Cancel),
+            nameof(Transaction.Reverse), nameof(Transaction.Describe),
+            nameof(Transaction.Recategorize),
+        ];
+        const BindingFlags all = BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance
+            | BindingFlags.Static | BindingFlags.DeclaredOnly;
+
+        var callers = new[] { "PFM.Application", "PFM.Infrastructure", "PFM.API" }
+            .SelectMany(name => Assembly.Load(name).GetTypes())
+            .SelectMany(type => type.GetMethods(all).Cast<MethodBase>().Concat(type.GetConstructors(all))
+                .SelectMany(method => CalledMethods(method)
+                    .Where(called => called.DeclaringType == typeof(Transaction) && mutators.Contains(called.Name))
+                    .Select(called => (Source: SourceMember(type, method), called.Name))))
+            .Distinct()
+            .ToList();
+
+        var outside = callers.Where(c => c.Source.Type != "PFM.Application.Transactions.TransactionService").ToList();
+        Assert.True(outside.Count == 0,
+            "Lançamento alterado fora do TransactionService:\n" + string.Join("\n", outside.Select(c => $"{c.Source.Type}.{c.Source.Member} → {c.Name}")));
+        Assert.Contains(callers, c => c.Name == nameof(Transaction.CreateIncomeOrExpense)); // controle positivo
     }
 
     private static IEnumerable<Call> FindAll(string assemblyName) =>

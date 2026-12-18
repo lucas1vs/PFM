@@ -16,13 +16,13 @@ partial class AppDbContextModelSnapshot : ModelSnapshot
     // If you encounter a merge conflict in the line below, it means you need to
     // discard one of the migration branches and recreate its migrations on top of
     // the other branch. See https://aka.ms/efcore-docs-migrations-conflicts for more info.
-    public override string LastMigrationId => "20261212194047_AddTransactions";
+    public override string LastMigrationId => "20261218171522_AddRecurrences";
 
     protected override void BuildModel(ModelBuilder modelBuilder)
     {
 #pragma warning disable 612, 618
         modelBuilder
-            .HasAnnotation("ProductVersion", "11.0.0")
+            .HasAnnotation("ProductVersion", "11.0.1")
             .HasAnnotation("Relational:MaxIdentifierLength", 128);
 
         SqlServerModelBuilderExtensions.UseIdentityColumns(modelBuilder);
@@ -290,6 +290,132 @@ partial class AppDbContextModelSnapshot : ModelSnapshot
                     });
             });
 
+        modelBuilder.Entity("PFM.Domain.Recurrences.Recurrence", b =>
+            {
+                b.Property<Guid>("Id")
+                    .HasColumnType("uniqueidentifier");
+
+                b.Property<decimal>("Amount")
+                    .HasPrecision(18, 2)
+                    .HasColumnType("decimal(18,2)");
+
+                b.Property<Guid>("CategoryId")
+                    .HasColumnType("uniqueidentifier");
+
+                b.Property<DateTimeOffset>("CreatedAt")
+                    .HasColumnType("datetimeoffset");
+
+                b.Property<string>("Description")
+                    .HasMaxLength(200)
+                    .HasColumnType("nvarchar(200)");
+
+                b.Property<DateOnly?>("EndDate")
+                    .HasColumnType("date");
+
+                b.Property<DateTimeOffset?>("EndedAt")
+                    .HasColumnType("datetimeoffset");
+
+                b.Property<string>("Frequency")
+                    .IsRequired()
+                    .HasMaxLength(20)
+                    .HasColumnType("nvarchar(20)");
+
+                b.Property<DateOnly?>("GeneratedThrough")
+                    .HasColumnType("date");
+
+                b.Property<DateTimeOffset?>("PausedAt")
+                    .HasColumnType("datetimeoffset");
+
+                b.Property<Guid>("SourceId")
+                    .HasColumnType("uniqueidentifier");
+
+                b.Property<DateOnly>("StartDate")
+                    .HasColumnType("date");
+
+                b.Property<string>("Status")
+                    .IsRequired()
+                    .HasMaxLength(20)
+                    .HasColumnType("nvarchar(20)");
+
+                b.Property<string>("Type")
+                    .IsRequired()
+                    .HasMaxLength(20)
+                    .HasColumnType("nvarchar(20)");
+
+                b.Property<DateTimeOffset?>("UpdatedAt")
+                    .HasColumnType("datetimeoffset");
+
+                b.Property<Guid>("UserId")
+                    .IsConcurrencyToken()
+                    .HasColumnType("uniqueidentifier");
+
+                b.Property<byte[]>("Version")
+                    .IsConcurrencyToken()
+                    .ValueGeneratedOnAddOrUpdate()
+                    .HasColumnType("rowversion");
+
+                b.HasKey("Id");
+
+                b.HasIndex("CategoryId");
+
+                b.HasIndex("UserId", "SourceId");
+
+                b.ToTable("Recurrences", t =>
+                    {
+                        t.HasCheckConstraint("CK_Recurrences_Amount", "[Amount] > 0");
+
+                        t.HasCheckConstraint("CK_Recurrences_EndDate", "[EndDate] IS NULL OR [EndDate] >= [StartDate]");
+
+                        t.HasCheckConstraint("CK_Recurrences_Frequency", "[Frequency] IN ('Daily', 'Weekly', 'Monthly', 'Yearly')");
+
+                        t.HasCheckConstraint("CK_Recurrences_Status", "[Status] IN ('Active', 'Paused', 'Ended')");
+
+                        t.HasCheckConstraint("CK_Recurrences_Type", "[Type] IN ('Income', 'Expense')");
+                    });
+            });
+
+        modelBuilder.Entity("PFM.Domain.Recurrences.RecurrenceOccurrence", b =>
+            {
+                b.Property<Guid>("Id")
+                    .HasColumnType("uniqueidentifier");
+
+                b.Property<DateTimeOffset>("CreatedAt")
+                    .HasColumnType("datetimeoffset");
+
+                b.Property<Guid>("RecurrenceId")
+                    .HasColumnType("uniqueidentifier");
+
+                b.Property<DateOnly>("ScheduledDate")
+                    .HasColumnType("date");
+
+                b.Property<DateTimeOffset?>("SkippedAt")
+                    .HasColumnType("datetimeoffset");
+
+                b.Property<Guid?>("TransactionId")
+                    .HasColumnType("uniqueidentifier");
+
+                b.Property<Guid>("UserId")
+                    .IsConcurrencyToken()
+                    .HasColumnType("uniqueidentifier");
+
+                b.HasKey("Id");
+
+                b.HasIndex("TransactionId")
+                    .IsUnique()
+                    .HasDatabaseName("IX_RecurrenceOccurrences_TransactionId")
+                    .HasFilter("[TransactionId] IS NOT NULL");
+
+                b.HasIndex("RecurrenceId", "ScheduledDate")
+                    .IsUnique()
+                    .HasDatabaseName("IX_RecurrenceOccurrences_RecurrenceId_ScheduledDate");
+
+                b.HasIndex("UserId", "RecurrenceId");
+
+                b.HasIndex("UserId", "TransactionId");
+
+                b.ToTable("RecurrenceOccurrences");
+            });
+
         modelBuilder.Entity("PFM.Domain.Transactions.Transaction", b =>
             {
                 b.Property<Guid>("Id")
@@ -524,6 +650,53 @@ partial class AppDbContextModelSnapshot : ModelSnapshot
                     .WithMany()
                     .HasForeignKey("UserId")
                     .OnDelete(DeleteBehavior.Restrict);
+            });
+
+        modelBuilder.Entity("PFM.Domain.Recurrences.Recurrence", b =>
+            {
+                b.HasOne("PFM.Domain.Categories.Category", null)
+                    .WithMany()
+                    .HasForeignKey("CategoryId")
+                    .OnDelete(DeleteBehavior.Restrict)
+                    .IsRequired();
+
+                b.HasOne("PFM.Infrastructure.Identity.AppUser", null)
+                    .WithMany()
+                    .HasForeignKey("UserId")
+                    .OnDelete(DeleteBehavior.Restrict)
+                    .IsRequired();
+
+                b.HasOne("PFM.Domain.Accounts.FinancialSource", null)
+                    .WithMany()
+                    .HasForeignKey("UserId", "SourceId")
+                    .HasPrincipalKey("UserId", "Id")
+                    .OnDelete(DeleteBehavior.Restrict)
+                    .IsRequired()
+                    .HasConstraintName("FK_Recurrences_FinancialSources_UserId_SourceId");
+            });
+
+        modelBuilder.Entity("PFM.Domain.Recurrences.RecurrenceOccurrence", b =>
+            {
+                b.HasOne("PFM.Infrastructure.Identity.AppUser", null)
+                    .WithMany()
+                    .HasForeignKey("UserId")
+                    .OnDelete(DeleteBehavior.Restrict)
+                    .IsRequired();
+
+                b.HasOne("PFM.Domain.Recurrences.Recurrence", null)
+                    .WithMany()
+                    .HasForeignKey("UserId", "RecurrenceId")
+                    .HasPrincipalKey("UserId", "Id")
+                    .OnDelete(DeleteBehavior.Restrict)
+                    .IsRequired()
+                    .HasConstraintName("FK_RecurrenceOccurrences_Recurrences_UserId_RecurrenceId");
+
+                b.HasOne("PFM.Domain.Transactions.Transaction", null)
+                    .WithMany()
+                    .HasForeignKey("UserId", "TransactionId")
+                    .HasPrincipalKey("UserId", "Id")
+                    .OnDelete(DeleteBehavior.Restrict)
+                    .HasConstraintName("FK_RecurrenceOccurrences_Transactions_UserId_TransactionId");
             });
 
         modelBuilder.Entity("PFM.Domain.Transactions.Transaction", b =>
