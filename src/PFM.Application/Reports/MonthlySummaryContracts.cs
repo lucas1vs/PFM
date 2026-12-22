@@ -5,7 +5,8 @@ public sealed record MonthlySummaryQuery(int? Year, int? Month);
 
 /// <summary>
 /// Resumo financeiro de um mês (pela data do lançamento), consolidando todas as fontes do usuário.
-/// Só receitas e despesas entram: transferência e ajuste não são receita nem despesa. Cancelados ficam de fora.
+/// Só receitas e despesas entram: transferência, ajuste e pagamento de fatura não são receita nem despesa. A compra no
+/// cartão entra como despesa no mês da compra. Cancelados ficam de fora.
 /// O estorno conta no mês da própria data, com efeito inverso; o original continua no mês dele.
 /// </summary>
 public sealed record MonthlySummaryResponse(

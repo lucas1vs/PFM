@@ -3,9 +3,11 @@ using Microsoft.EntityFrameworkCore;
 using PFM.Application.Common;
 using PFM.Application.Common.Errors;
 using PFM.Application.Common.Persistence;
+using PFM.Application.CreditCards;
 using PFM.Domain.Accounts;
 using PFM.Domain.Categories;
 using PFM.Domain.Common;
+using PFM.Domain.CreditCards;
 using PFM.Domain.Transactions;
 
 namespace PFM.Application.Transactions;
@@ -109,6 +111,22 @@ public sealed class TransactionService(
     }
 
     /// <summary>
+    /// Prepara, sem gravar, o pagamento de uma fatura (ver <see cref="PrepareCreateAsync"/>). Quem chama já validou o
+    /// pedido, carregou o cartão no mesmo contexto e grava os dois juntos.
+    /// </summary>
+    internal async Task<Transaction> PrepareCardPaymentAsync(
+        CreditCard card, InvoiceAmounts invoice, PayCardInvoiceRequest request, CancellationToken cancellationToken)
+    {
+        var (today, now) = Clock();
+        var source = await SourceAsync(request.SourceId!.Value, cancellationToken);
+        var payment = Transaction.CreateCardPayment(card, invoice.Invoice, source, request.Amount!.Value, invoice.Remaining,
+            request.Date ?? today, request.Description, today, now);
+
+        db.Transactions.Add(payment);
+        return payment;
+    }
+
+    /// <summary>
     /// Previsto: só a descrição → muda só o texto, sem recarregar fonte e categoria (que podem estar arquivadas:
     /// correção textual de lançamento antigo). Qualquer campo financeiro (valor, data, fontes, categoria) → aplica
     /// os campos enviados sobre os atuais e revalida tudo, inclusive se fontes e categoria estão utilizáveis.
@@ -201,7 +219,11 @@ public sealed class TransactionService(
         return transaction;
     }
 
-    /// <summary>Estorna um confirmado e devolve o estorno (lançamento novo, ligado ao original).</summary>
+    /// <summary>
+    /// Estorna um confirmado e devolve o estorno (lançamento novo, ligado ao original). O estorno de um pagamento de
+    /// fatura volta a ocupar o limite: o cartão é alterado na mesma gravação, como em toda operação dele, e a disputa
+    /// com uma compra, um pagamento ou um estorno de compra dá 409 (<see cref="CreditCard.RegisterOperation"/>).
+    /// </summary>
     public async Task<TransactionResponse> ReverseAsync(Guid id, ReverseTransactionRequest request, CancellationToken cancellationToken = default)
     {
         await reverseValidator.ValidateAndThrowAsync(request, cancellationToken);
@@ -209,6 +231,13 @@ public sealed class TransactionService(
         var transaction = await FindAsync(id, cancellationToken);
         var (today, now) = Clock();
         var reversal = transaction.Reverse(request.Date ?? today, request.Description, today, now);
+
+        if (transaction.CardInvoiceId is Guid invoiceId)
+        {
+            var card = await db.CreditCards.SingleAsync(
+                c => db.CardInvoices.Any(i => i.Id == invoiceId && i.CardId == c.Id), cancellationToken);
+            card.RegisterOperation();
+        }
 
         db.Transactions.Add(reversal);
         await db.SaveChangesAsync(cancellationToken);

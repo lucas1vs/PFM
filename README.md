@@ -1,6 +1,6 @@
 # PFM — Personal Finance Manager
 
-API REST para gestão de finanças pessoais: fontes financeiras (contas, carteiras), categorias, receitas, despesas e transferências, com saldo calculado a partir do histórico e isolamento total dos dados de cada usuário.
+API REST para gestão de finanças pessoais: fontes financeiras (contas, carteiras), categorias, receitas, despesas, transferências, recorrências e cartões de crédito com faturas, com saldo calculado a partir do histórico e isolamento total dos dados de cada usuário.
 
 > 🚧 Em desenvolvimento. Este README é atualizado a cada etapa.
 
@@ -32,7 +32,8 @@ tests/
 - Dinheiro em `decimal` (`decimal(18,2)` no banco), apenas BRL.
 - Saldo calculado pela soma das movimentações confirmadas, não armazenado.
 - Ids `Guid` e filtro global por usuário para evitar acesso a dados de terceiros (BOLA/IDOR).
-- Fontes e categorias são arquivadas, nunca apagadas; lançamentos são cancelados ou estornados.
+- Fontes, categorias e cartões são arquivados, nunca apagados; lançamentos são cancelados ou estornados, e compras no cartão, estornadas.
+- Compra no cartão é despesa na data dela; pagar a fatura só tira dinheiro da fonte. A despesa nunca é contada duas vezes.
 
 ## Erros e formato da API
 
@@ -43,19 +44,19 @@ tests/
   | dados inválidos (FluentValidation; ou corpo que não é JSON válido, tipo errado, enum inexistente) | `400` com os erros por campo, em português |
   | operação não permitida sobre um registro visível (ex.: alterar categoria global) | `403` |
   | registro inexistente ou de outro usuário (inclusive dono forjado: `OwnershipViolationException` ou `DbUpdateConcurrencyException`) | `404`, sem revelar qual dos dois |
-  | nome duplicado (checagem do caso de uso, ou erro 2601/2627 nos índices únicos de nome de `FinancialSources` e `Categories`) | `409` |
-  | edição simultânea de um registro com versão (`rowversion`: lançamentos e recorrências), segundo estorno do mesmo lançamento (índice `IX_Transactions_ReversalOfId`) ou geração simultânea da mesma ocorrência (índices `IX_RecurrenceOccurrences_RecurrenceId_ScheduledDate` e `IX_RecurrenceOccurrences_TransactionId`) | `409` |
+  | nome duplicado (checagem do caso de uso, ou erro 2601/2627 nos índices únicos de nome de `FinancialSources`, `Categories` e `CreditCards`) | `409` |
+  | edição simultânea de um registro com versão (`rowversion`: lançamentos, recorrências e cartões), duas operações ao mesmo tempo no mesmo cartão (inclusive a criação da mesma fatura, índice `IX_CardInvoices_CardId_CycleMonth`), segundo estorno do mesmo lançamento (índice `IX_Transactions_ReversalOfId`) ou geração simultânea da mesma ocorrência (índices `IX_RecurrenceOccurrences_RecurrenceId_ScheduledDate` e `IX_RecurrenceOccurrences_TransactionId`) | `409` |
   | regra de negócio (ex.: arquivar o que já está arquivado) | `422` com a mensagem da regra |
   | qualquer outro erro | `500` genérico com `traceId` |
 - Índice único de outras tabelas (ex.: e-mail em `AspNetUsers` num cadastro simultâneo) continua `500`: o `/register` nunca revela que um e-mail existe. A lista dos índices que viram `409` é conferida por teste contra o modelo do EF Core.
-- `DbUpdateConcurrencyException`: em entidade sem versão (fontes e categorias, onde o único token é o `UserId`) a falha só acontece com dono forjado e vira `404`; em entidade com `rowversion` (lançamentos e recorrências) é edição simultânea de verdade e vira `409` ("recarregue e tente de novo").
+- `DbUpdateConcurrencyException`: em entidade sem versão (fontes e categorias, onde o único token é o `UserId`) a falha só acontece com dono forjado e vira `404`; em entidade com `rowversion` (lançamentos, recorrências e cartões) é edição simultânea de verdade e vira `409` ("recarregue e tente de novo").
 - Enums trafegam como texto, no JSON (`"BankAccount"`, `"Expense"`) e na query string ou rota (`?kind=Expense`), sem diferenciar maiúsculas; número (`?kind=2`) ou valor inexistente dá `400` com `"Valor inválido."` no campo.
 - Nenhum projeto (Domain, Application, Infrastructure, API) usa operações em lote (`ExecuteUpdate`/`ExecuteDelete`), SQL cru (`FromSql`/`ExecuteSql`/`SqlQuery`) nem `IgnoreQueryFilters()` fora das exceções abaixo: isso contornaria o isolamento por usuário, a proteção de dono e as validações do `SaveChanges`. Um teste de arquitetura lê o IL dos quatro projetos e falha se aparecer uma chamada nova, ou se uma exceção listada deixar de existir. **Exceções ao isolamento** (cada uma com testes próprios):
   - `AppUserManager.AccessFailedAsync` → `ExecuteUpdateAsync`: contagem atômica de tentativas erradas de login (`AspNetUsers` não tem filtro por usuário).
   - `AppDbContext.ParentsQuery` → `IgnoreQueryFilters`: validar a hierarquia de categorias só em operação de sistema (seed das globais); para o usuário, o filtro vale.
 
   Para incluir uma exceção nova: justificativa em `DataAccessArchitectureTests.AllowedExceptions`, testes do comportamento e esta lista.
-- Fora do domínio, lançamento só é criado, editado, confirmado, cancelado ou estornado pelo `TransactionService` (outro teste de arquitetura confere pelo IL). As recorrências usam os métodos `Prepare*` dele, para não duplicar regra de lançamento.
+- Fora do domínio, lançamento só é criado, editado, confirmado, cancelado ou estornado pelo `TransactionService` (outro teste de arquitetura confere pelo IL). As recorrências e o pagamento de fatura usam os métodos `Prepare*` dele, para não duplicar regra de lançamento.
 
 
 ## Autenticação
@@ -119,7 +120,7 @@ Contas bancárias, carteira, vales etc. do usuário logado. Todas as rotas exige
 - Nome obrigatório, até 100 caracteres (sem espaços nas pontas), único entre as fontes **ativas** do usuário, sem diferenciar maiúsculas → `409`. Arquivar libera o nome: uma fonte nova pode usá-lo, e reativar a antiga com o nome em uso por outra ativa dá `409` (renomeie antes). O índice único do banco é filtrado (`ArchivedAt IS NULL`) e segura também requisições simultâneas.
 - Não há `DELETE`: fontes são arquivadas e podem ser reativadas. Arquivar preserva o histórico (nada é apagado ou alterado além de `archivedAt`), e a fonte arquivada continua consultável e pode ser renomeada.
 - Fonte arquivada não recebe movimentações novas (`FinancialSource.IsUsableForNewEntries()`, no domínio). Cancelar e estornar lançamentos dela continuam permitidos; confirmar previsto, não.
-- **Saldo** (`balance`, em toda resposta de fonte, e a rota `/balance`): não é armazenado, é somado no banco a cada consulta. Só lançamentos confirmados entram: receita e ajuste somam; despesa e transferência subtraem na origem; transferência soma no destino; o estorno inverte o sinal. Pode ser negativo, e a fonte arquivada mantém o saldo. Data futura dá o saldo de hoje (previsto não entra).
+- **Saldo** (`balance`, em toda resposta de fonte, e a rota `/balance`): não é armazenado, é somado no banco a cada consulta. Só lançamentos confirmados entram: receita e ajuste somam; despesa e transferência subtraem na origem; transferência soma no destino; pagamento de fatura subtrai na fonte que pagou (a compra no cartão não mexe em saldo nenhum); o estorno inverte o sinal. Pode ser negativo, e a fonte arquivada mantém o saldo. Data futura dá o saldo de hoje (previsto não entra).
 
 ## Categorias
 
@@ -155,7 +156,7 @@ Receitas, despesas, transferências e ajustes de saldo do usuário logado. Todas
 | `POST /api/v1/transactions/{id}/cancel` | previsto → cancelado, `200` |
 | `POST /api/v1/transactions/{id}/reverse` | `{ date?, description? }` (opcional) → `201` com o estorno |
 
-- **Tipos:** `Income` e `Expense` exigem categoria do mesmo tipo (sua ou global, ativa); `Transfer` exige `destinationSourceId` (diferente da origem) e não tem categoria; `Adjustment` (saldo inicial ou acerto com o extrato) não tem categoria e pode ser negativo.
+- **Tipos:** `Income` e `Expense` exigem categoria do mesmo tipo (sua ou global, ativa); `Transfer` exige `destinationSourceId` (diferente da origem) e não tem categoria; `Adjustment` (saldo inicial ou acerto com o extrato) não tem categoria e pode ser negativo. `CardPayment` (pagamento de fatura) aparece aqui, com `cardInvoiceId`, mas só é criado pela rota da fatura (`400` no `POST /transactions`); não tem categoria, e estorná-lo devolve o saldo e a dívida da fatura.
 - **Valor** em reais, com até 2 casas decimais, entre -999.999.999.999,99 e 999.999.999.999,99; maior que zero (o ajuste pode ser negativo, só não pode ser zero). Fora disso, `400` com a mensagem do campo (nunca `500`, nem para `decimal.MinValue`). **Data** no formato `AAAA-MM-DD`; "hoje" é calculado no horário de Brasília.
 - **Situação:** nasce `Confirmed`; com `pending: true`, `Pending` (previsto). Data futura só como previsto, e ele só é confirmado quando a data chega (altere a data se pagou antes). Só o confirmado entra no saldo.
 - **Editar:** previsto muda valor, data, descrição, fontes e categoria (o tipo nunca muda); confirmado muda só descrição e categoria; cancelado não muda.
@@ -169,11 +170,12 @@ Receitas, despesas, transferências e ajustes de saldo do usuário logado. Todas
 `GET /api/v1/reports/monthly-summary?year=2026&month=12` → `200`, só leitura, com o usuário da sessão (nunca de um parâmetro). `year` (1 a 9999) e `month` (1 a 12) são obrigatórios; fora disso, `400` com a mensagem do campo.
 
 - **Mês** pela data do lançamento (`date`), com todas as fontes consolidadas (não há filtro por fonte).
-- **Só receitas e despesas.** Transferências e ajustes não são receita nem despesa e ficam de fora; cancelados também.
+- **Só receitas e despesas.** Transferências, ajustes e pagamentos de fatura não são receita nem despesa e ficam de fora; cancelados também.
 - **Realizado** (`realized`): confirmados; `result` = receitas − despesas (não é o saldo das fontes). **Previsto** (`pending`): aparece à parte e não entra no realizado nem no resultado.
 - **Estorno** conta no mês da própria data, com efeito inverso; o original continua no mês dele. Por isso, um estorno de outro mês pode deixar uma categoria ou um total do mês negativo.
+- **Cartão:** a compra entra inteira em despesas, no mês e na categoria dela, mesmo parcelada; o estorno abate no mês do estorno. Pagar a fatura não muda o resumo.
 - **Categorias** em árvore (`categories.income` e `categories.expenses`), com o nome atual: `realizedDirectAmount`/`pendingDirectAmount` são o que foi lançado nela, e `realizedTotalAmount`/`pendingTotalAmount` somam as subcategorias. Os totais gerais vêm só dos valores diretos, uma vez cada. Aparecem as categorias ativas (mesmo zeradas) e as arquivadas com movimento no mês; uma principal arquivada sem movimento aparece só como nó da subcategoria que precisa ser mostrada (`isArchived` indica).
-- Calculado a cada consulta: duas consultas sem rastreamento (soma agrupada no SQL Server e categorias visíveis), sem tabela de resumo e sem saldo armazenado.
+- Calculado a cada consulta: quatro consultas sem rastreamento (somas agrupadas no SQL Server de lançamentos, compras no cartão e estornos de compra, e categorias visíveis), sem tabela de resumo e sem saldo armazenado.
 
 ## Recorrências
 
@@ -202,6 +204,47 @@ Receitas e despesas que se repetem (salário, aluguel, assinaturas). Cada data d
 - **Fonte ou categoria arquivada:** a geração pula a recorrência sem avançar, e o `generate` avisa em `blocked`; nada é pausado automaticamente. Ao desarquivar, a próxima geração recupera o que faltou. Pausar ou encerrar com vencidas a gerar, ou reativar, enquanto a geração está bloqueada dá `422` e não muda nada (situação, cursor, ocorrências e lançamentos).
 - **Atomicidade e concorrência:** criar, editar, reativar e cada recorrência do `generate` gravam tudo num único `SaveChanges` (lançamentos, ocorrências e cursor): ou tudo, ou nada. No `generate`, cada recorrência roda num escopo novo; se outra geração gravou antes, tenta uma única vez mais num escopo novo e, se falhar de novo, responde `409` (nunca sucesso sem gravar).
 - **No banco:** tabelas `Recurrences` e `RecurrenceOccurrences`; FKs compostas garantem o mesmo dono para recorrência, fonte, ocorrência e lançamento; `rowversion` na recorrência.
+
+## Cartões de crédito e faturas
+
+Cartões, compras à vista e parceladas, limite, faturas e pagamentos. Todas as rotas exigem login (e `X-CSRF-TOKEN` nas que alteram dados); cartão, compra ou fatura de outro usuário, ou de outro cartão, dá `404`.
+
+| Rota (sob `/api/v1/credit-cards`) | Resposta |
+|---|---|
+| `GET /?includeArchived=` · `GET /{id}` | `200`, com `usedLimit`, `availableLimit` e as datas do ciclo atual |
+| `POST /` | `{ name, limit, closingDay, dueDay }` → `201` |
+| `PATCH /{id}` | só os campos enviados → `200` |
+| `POST /{id}/archive` · `/unarchive` | `204` |
+| `GET /{id}/purchases?from=&to=&page=&pageSize=` · `GET /{id}/purchases/{purchaseId}` | `200`; período obrigatório na lista, até 366 dias |
+| `POST /{id}/purchases` | `{ description, totalAmount, date, categoryId, installments? }` → `201`, com as parcelas e as faturas delas |
+| `PATCH /{id}/purchases/{purchaseId}` | `{ description?, categoryId? }` → `200`; valor, data e parcelas se corrigem com estorno |
+| `POST /{id}/purchases/{purchaseId}/refunds` | `{ amount?, date?, description? }` → `201`; sem `amount`, estorna tudo o que falta (cancelamento) |
+| `GET /{id}/invoices` | `200`, da mais antiga para a mais nova: as que têm movimento ou crédito e, sempre, a do ciclo atual |
+| `GET /{id}/invoices/{invoiceId}` | `200`, com parcelas, estornos e pagamentos |
+| `POST /{id}/invoices/{invoiceId}/payments` | `{ sourceId, amount, date?, description? }` → `201` com o lançamento criado |
+
+**O que cada operação muda:**
+
+| Operação | Despesa do mês | Saldo da fonte | Limite disponível |
+|---|---|---|---|
+| Compra (à vista ou parcelada) | sobe o valor total, no mês da compra | não muda | desce o valor total |
+| Pagamento de fatura | não muda | desce | sobe |
+| Estorno do pagamento (`POST /transactions/{id}/reverse`) | não muda | sobe | desce |
+| Estorno da compra | desce, no mês do estorno | não muda | sobe |
+
+- **Fatura:** vai do fechamento anterior até a véspera do próximo; compra no dia do fechamento entra na seguinte. Dias de 1 a 31 (o mês que não tem o dia usa o último). Vence no mês do fechamento se o dia de vencimento for maior que o de fechamento; senão, no mês seguinte.
+- **Ciclo atual sem movimento:** a fatura aparece na lista calculada na hora, com as datas do ciclo, o crédito que vier da anterior e `id: null`, porque ainda não foi gravada (a consulta não grava nada). Ela ganha `id` quando a primeira operação do ciclo a cria.
+- **Situação**, calculada pela data e pelo que falta pagar: `Upcoming` (futura), `Open` (aberta), `Closed` (fechada, a pagar), `Overdue` (passou do vencimento) e `Paid`. Atraso só é indicado: não há cálculo de juros nem bloqueio de compra.
+- **Parcelas:** de 1 a 48, a primeira na fatura da compra e as outras nas seguintes; os centavos que sobram da divisão ficam na primeira.
+- **Limite:** a compra parcelada ocupa o total de uma vez. Compra acima do disponível dá `422`. O limite pode ser reduzido abaixo do utilizado; isso só bloqueia compras novas.
+- **Data da compra:** até 1 ano no passado (mesmo que a fatura já esteja fechada ou paga, que volta a ter valor a pagar), nunca no futuro.
+- **Pagamento:** total ou parcial, com qualquer fonte ativa, inclusive antecipado na fatura aberta; nunca acima do que falta, nem em fatura futura. O que não foi pago continua na mesma fatura.
+- **Estorno de compra:** até o valor da compra, vira crédito na fatura da data do estorno; as parcelas continuam como estão. Crédito que sobra passa para as faturas seguintes, e `availableLimit` pode passar do limite.
+- **Mudar os dias** vale a partir do próximo ciclo: a fatura atual e as anteriores não mudam, e as futuras que já têm parcelas são reagendadas.
+- **Cartão arquivado** não recebe compras, mas aceita pagamento e estorno. O nome é único entre os ativos (`409`).
+- **Nada calculado é gravado:** limite utilizado, valores e situação da fatura vêm da soma de parcelas, estornos e pagamentos a cada consulta.
+- **Concorrência:** compra, estorno de compra, pagamento e estorno de pagamento atualizam a versão do cartão (`rowversion`) na mesma gravação. De duas operações ao mesmo tempo no mesmo cartão, a segunda dá `409` e não grava nada, então uma compra nunca usa um limite que outra operação acabou de ocupar, nem a fatura é paga duas vezes. Estornar um pagamento não depende do limite: se ele já foi usado, o disponível fica negativo e só bloqueia compras novas. Cada operação é um único `SaveChanges`: ou tudo, ou nada.
+- **No banco:** tabelas `CreditCards`, `CardInvoices`, `CardPurchases`, `CardInstallments` e `CardRefunds`, e a coluna `Transactions.CardInvoiceId`. FKs compostas garantem o mesmo dono e o mesmo cartão; índice único garante uma fatura por ciclo; o `SaveChanges` recusa compra cujas parcelas não somam o total e alteração de valores já gravados.
 
 ## Requisitos pendentes (obrigatórios)
 
@@ -267,5 +310,5 @@ Em Development nada disso é exigido; fora dele a API **não sobe** se faltar al
 - [x] Saldo por fonte (atual e numa data)
 - [x] Resumo mensal
 - [x] Recorrências (receitas e despesas que se repetem)
-- [ ] Cartão de crédito e fatura
+- [x] Cartões de crédito e faturas
 - [x] CI com GitHub Actions

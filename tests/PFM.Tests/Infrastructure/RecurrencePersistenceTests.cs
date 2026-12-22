@@ -168,15 +168,16 @@ public sealed class RecurrencePersistenceTests(SqlServerFixture database)
     }
 
     [Fact]
-    public async Task TabelaTransactions_NaoGanhouColunas()
+    public async Task TabelaTransactions_NaoTemColunaDeRecorrencia()
     {
         await using var context = database.CreateContext(currentUserId: null);
         var columns = await context.Database
             .SqlQuery<string>($"SELECT COLUMN_NAME AS [Value] FROM INFORMATION_SCHEMA.COLUMNS WHERE TABLE_NAME = 'Transactions'")
             .ToListAsync();
 
+        // CardInvoiceId é do módulo de cartões; nenhuma coluna aponta para recorrência ou ocorrência.
         Assert.Equal(
-            ["Amount", "CanceledAt", "CategoryId", "ConfirmedAt", "CreatedAt", "Date", "Description", "DestinationSourceId",
+            ["Amount", "CanceledAt", "CardInvoiceId", "CategoryId", "ConfirmedAt", "CreatedAt", "Date", "Description", "DestinationSourceId",
              "Id", "ReversalOfId", "ReversedAt", "SourceId", "Status", "Type", "UserId", "Version"],
             columns.Order());
     }

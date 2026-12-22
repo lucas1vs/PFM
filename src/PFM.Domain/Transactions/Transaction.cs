@@ -1,11 +1,12 @@
 using PFM.Domain.Accounts;
 using PFM.Domain.Categories;
 using PFM.Domain.Common;
+using PFM.Domain.CreditCards;
 
 namespace PFM.Domain.Transactions;
 
 /// <summary>
-/// Lançamento financeiro do usuário: receita, despesa, transferência ou ajuste de saldo.
+/// Lançamento financeiro do usuário: receita, despesa, transferência, ajuste de saldo ou pagamento de fatura.
 /// <list type="bullet">
 /// <item>Nunca é apagado. O previsto é cancelado; o confirmado é estornado (um lançamento inverso, ligado
 /// ao original, com data própria), e o histórico mostra os dois.</item>
@@ -30,6 +31,8 @@ public sealed class Transaction : Entity, IUserOwned
     public const string CanceledIsFinalMessage = "Lançamento cancelado não pode ser alterado.";
 
     public const string NoCategoryMessage = "Transferência e ajuste não têm categoria.";
+
+    public const string PaymentHasNoCategoryMessage = "Pagamento de fatura não tem categoria: a despesa é a compra no cartão.";
 
     public Guid UserId { get; private set; }
 
@@ -56,8 +59,11 @@ public sealed class Transaction : Entity, IUserOwned
     /// <summary>Destino da transferência; <c>null</c> nos outros tipos.</summary>
     public Guid? DestinationSourceId { get; private set; }
 
-    /// <summary>Categoria da receita ou despesa (do usuário ou global); <c>null</c> em transferência e ajuste.</summary>
+    /// <summary>Categoria da receita ou despesa (do usuário ou global); <c>null</c> nos outros tipos.</summary>
     public Guid? CategoryId { get; private set; }
+
+    /// <summary>Fatura paga; só no pagamento de fatura (e no estorno dele).</summary>
+    public Guid? CardInvoiceId { get; private set; }
 
     public DateTimeOffset? ConfirmedAt { get; private set; }
 
@@ -130,6 +136,28 @@ public sealed class Transaction : Entity, IUserOwned
         return transaction;
     }
 
+    /// <summary>
+    /// Pagamento, total ou parcial, de uma fatura do cartão. <paramref name="remaining"/> é o que falta pagar nela.
+    /// Nasce confirmado. É desfeito por <see cref="Reverse"/>, e a fatura volta a dever o valor.
+    /// </summary>
+    public static Transaction CreateCardPayment(
+        CreditCard card, CardInvoice invoice, FinancialSource source, decimal amount, decimal remaining,
+        DateOnly date, string? description, DateOnly today, DateTimeOffset now)
+    {
+        if (invoice.CardId != card.Id)
+        {
+            throw new DomainException("A fatura não é deste cartão.");
+        }
+
+        var transaction = new Transaction(card.UserId, TransactionType.CardPayment, now) { CardInvoiceId = invoice.Id };
+        transaction.SetSource(source);
+        transaction.SetValues(amount, date, description);
+        invoice.EnsureCanReceivePayment(amount, remaining, date, today);
+        transaction.SetInitialStatus(pending: false, today, now);
+        card.RegisterOperation();
+        return transaction;
+    }
+
     // ---------- Ciclo de vida ----------
 
     /// <summary>
@@ -199,6 +227,7 @@ public sealed class Transaction : Entity, IUserOwned
             SourceId = SourceId,
             DestinationSourceId = DestinationSourceId,
             CategoryId = CategoryId,
+            CardInvoiceId = CardInvoiceId,
             Status = TransactionStatus.Confirmed,
             ConfirmedAt = now.ToUniversalTime(),
             ReversalOfId = Id,
@@ -279,7 +308,7 @@ public sealed class Transaction : Entity, IUserOwned
     {
         if (Type is not (TransactionType.Income or TransactionType.Expense))
         {
-            throw new DomainException(NoCategoryMessage);
+            throw new DomainException(Type == TransactionType.CardPayment ? PaymentHasNoCategoryMessage : NoCategoryMessage);
         }
 
         EnsureStatus(TransactionStatus.Confirmed, "Use a edição do lançamento previsto para mudar a categoria.");
@@ -295,7 +324,7 @@ public sealed class Transaction : Entity, IUserOwned
 
     /// <summary>
     /// Quanto este lançamento soma (ou subtrai) no saldo da fonte: zero se não estiver confirmado ou não
-    /// envolver a fonte. Receita e ajuste somam o valor; despesa subtrai; transferência subtrai da origem e soma
+    /// envolver a fonte. Receita e ajuste somam o valor; despesa e pagamento de fatura subtraem; transferência subtrai da origem e soma
     /// no destino. O estorno tem o efeito inverso do original.
     /// </summary>
     public decimal BalanceEffectOn(Guid sourceId)
@@ -308,7 +337,7 @@ public sealed class Transaction : Entity, IUserOwned
         var effect = Type switch
         {
             TransactionType.Income or TransactionType.Adjustment when sourceId == SourceId => Amount,
-            TransactionType.Expense when sourceId == SourceId => -Amount,
+            TransactionType.Expense or TransactionType.CardPayment when sourceId == SourceId => -Amount,
             TransactionType.Transfer when sourceId == SourceId => -Amount,
             TransactionType.Transfer when sourceId == DestinationSourceId => Amount,
             _ => 0m,

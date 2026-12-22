@@ -174,7 +174,7 @@ public sealed class TransactionPersistenceTests(SqlServerFixture database)
         await using (var context = database.CreateContext(s.UserId))
         {
             Force(await context.Transactions.SingleAsync(t => t.Id == pending.Id), nameof(Transaction.Type), TransactionType.Income);
-            Assert.Equal("O tipo e o vínculo de estorno de um lançamento não podem ser alterados.",
+            Assert.Equal("O tipo, o vínculo de estorno e a fatura de um lançamento não podem ser alterados.",
                 (await Assert.ThrowsAsync<DomainException>(() => context.SaveChangesAsync())).Message);
         }
 

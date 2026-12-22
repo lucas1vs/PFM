@@ -1,6 +1,7 @@
 using FluentValidation;
 using Microsoft.Extensions.DependencyInjection;
 using PFM.Application.Categories;
+using PFM.Application.CreditCards;
 using PFM.Application.FinancialSources;
 using PFM.Application.Recurrences;
 using PFM.Application.Reports;
@@ -18,6 +19,9 @@ public static class DependencyInjection
         services.AddScoped<TransactionService>();
         services.AddScoped<MonthlySummaryService>();
         services.AddScoped<RecurrenceService>();
+        services.AddScoped<CreditCardService>();
+        services.AddScoped<CardPurchaseService>();
+        services.AddScoped<CardInvoiceService>();
 
         return services;
     }

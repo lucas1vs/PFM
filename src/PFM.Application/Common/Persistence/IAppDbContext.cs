@@ -1,6 +1,7 @@
 using Microsoft.EntityFrameworkCore;
 using PFM.Domain.Accounts;
 using PFM.Domain.Categories;
+using PFM.Domain.CreditCards;
 using PFM.Domain.Recurrences;
 using PFM.Domain.Transactions;
 
@@ -24,6 +25,16 @@ public interface IAppDbContext
     DbSet<Recurrence> Recurrences { get; }
 
     DbSet<RecurrenceOccurrence> RecurrenceOccurrences { get; }
+
+    DbSet<CreditCard> CreditCards { get; }
+
+    DbSet<CardInvoice> CardInvoices { get; }
+
+    DbSet<CardPurchase> CardPurchases { get; }
+
+    DbSet<CardInstallment> CardInstallments { get; }
+
+    DbSet<CardRefund> CardRefunds { get; }
 
     Task<int> SaveChangesAsync(CancellationToken cancellationToken = default);
 }

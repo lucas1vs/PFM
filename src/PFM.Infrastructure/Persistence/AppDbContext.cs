@@ -7,6 +7,7 @@ using PFM.Application.Common.Persistence;
 using PFM.Domain.Accounts;
 using PFM.Domain.Categories;
 using PFM.Domain.Common;
+using PFM.Domain.CreditCards;
 using PFM.Domain.Recurrences;
 using PFM.Domain.Transactions;
 using PFM.Infrastructure.Identity;
@@ -42,6 +43,16 @@ public sealed class AppDbContext(DbContextOptions<AppDbContext> options, ICurren
     public DbSet<Recurrence> Recurrences => Set<Recurrence>();
 
     public DbSet<RecurrenceOccurrence> RecurrenceOccurrences => Set<RecurrenceOccurrence>();
+
+    public DbSet<CreditCard> CreditCards => Set<CreditCard>();
+
+    public DbSet<CardInvoice> CardInvoices => Set<CardInvoice>();
+
+    public DbSet<CardPurchase> CardPurchases => Set<CardPurchase>();
+
+    public DbSet<CardInstallment> CardInstallments => Set<CardInstallment>();
+
+    public DbSet<CardRefund> CardRefunds => Set<CardRefund>();
 
     /// <summary>
     /// Lido pelo EF Core a cada consulta (parametrizado por instância do contexto).
@@ -88,6 +99,7 @@ public sealed class AppDbContext(DbContextOptions<AppDbContext> options, ICurren
         var parents = ids.Count == 0 ? [] : ParentsQuery(ids).ToList();
         EnsureCategoryHierarchy(parents);
         EnsureTransactionChangesAreAllowed();
+        EnsureCardEntriesAreConsistent();
         var categoryIds = TransactionCategoryIdsToCheck();
         EnsureTransactionCategoriesAreVisible(categoryIds, categoryIds.Count == 0 ? [] : VisibleCategoryIds(categoryIds).ToList());
         return base.SaveChanges(acceptAllChangesOnSuccess);
@@ -101,6 +113,7 @@ public sealed class AppDbContext(DbContextOptions<AppDbContext> options, ICurren
         var parents = ids.Count == 0 ? [] : await ParentsQuery(ids).ToListAsync(cancellationToken);
         EnsureCategoryHierarchy(parents);
         EnsureTransactionChangesAreAllowed();
+        EnsureCardEntriesAreConsistent();
         var categoryIds = TransactionCategoryIdsToCheck();
         EnsureTransactionCategoriesAreVisible(categoryIds, categoryIds.Count == 0 ? [] : await VisibleCategoryIds(categoryIds).ToListAsync(cancellationToken));
         return await base.SaveChangesAsync(acceptAllChangesOnSuccess, cancellationToken);
@@ -211,16 +224,17 @@ public sealed class AppDbContext(DbContextOptions<AppDbContext> options, ICurren
     }
 
     /// <summary>
-    /// Segunda barreira para os lançamentos (o domínio já não oferece essas operações): tipo e vínculo de estorno
-    /// nunca mudam; valor, data e fontes só mudam enquanto o lançamento original era previsto.
+    /// Segunda barreira para os lançamentos (o domínio já não oferece essas operações): tipo, vínculo de estorno
+    /// e fatura paga nunca mudam; valor, data e fontes só mudam enquanto o lançamento original era previsto.
     /// </summary>
     private void EnsureTransactionChangesAreAllowed()
     {
         foreach (var entry in ChangeTracker.Entries<Transaction>().Where(e => e.State == EntityState.Modified))
         {
-            if (entry.Property(t => t.Type).IsModified || entry.Property(t => t.ReversalOfId).IsModified)
+            if (entry.Property(t => t.Type).IsModified || entry.Property(t => t.ReversalOfId).IsModified
+                || entry.Property(t => t.CardInvoiceId).IsModified)
             {
-                throw new DomainException("O tipo e o vínculo de estorno de um lançamento não podem ser alterados.");
+                throw new DomainException("O tipo, o vínculo de estorno e a fatura de um lançamento não podem ser alterados.");
             }
 
             var wasPending = (TransactionStatus)entry.Property(t => t.Status).OriginalValue! == TransactionStatus.Pending;
@@ -230,6 +244,30 @@ public sealed class AppDbContext(DbContextOptions<AppDbContext> options, ICurren
             {
                 throw new DomainException("Valor, data e fonte só podem ser alterados em lançamento previsto.");
             }
+        }
+    }
+
+    /// <summary>
+    /// Segunda barreira para o cartão (o domínio já não oferece essas operações): parcelas e estornos nunca mudam, da
+    /// compra só mudam descrição e categoria, e a compra nova é gravada junto com todas as parcelas, cuja soma é o total.
+    /// </summary>
+    private void EnsureCardEntriesAreConsistent()
+    {
+        if (ChangeTracker.Entries().Any(e => e.State is EntityState.Modified or EntityState.Deleted
+                && (e.Entity is CardInstallment or CardRefund || (e.Entity is CardPurchase && e.State == EntityState.Deleted)))
+            || ChangeTracker.Entries<CardPurchase>().Any(e => e.State == EntityState.Modified && e.Properties.Any(p => p.IsModified
+                && p.Metadata.Name is not (nameof(CardPurchase.Description) or nameof(CardPurchase.CategoryId)))))
+        {
+            throw new DomainException("Valor, data e parcelas de uma compra (e os estornos dela) não podem ser alterados.");
+        }
+
+        var purchases = ChangeTracker.Entries<CardPurchase>().Where(e => e.State == EntityState.Added).Select(e => e.Entity).ToList();
+        var installments = ChangeTracker.Entries<CardInstallment>().Where(e => e.State == EntityState.Added)
+            .Select(e => e.Entity).ToLookup(i => i.PurchaseId);
+        if (purchases.Any(p => installments[p.Id].Count() != p.InstallmentCount || installments[p.Id].Sum(i => i.Amount) != p.TotalAmount)
+            || installments.Any(group => purchases.All(p => p.Id != group.Key)))
+        {
+            throw new DomainException("A compra e as parcelas dela precisam ser gravadas juntas, com a soma igual ao total.");
         }
     }
 
@@ -254,7 +292,11 @@ public sealed class AppDbContext(DbContextOptions<AppDbContext> options, ICurren
             .Where(e => e.State == EntityState.Added || (e.State == EntityState.Modified && e.Property(r => r.CategoryId).IsModified))
             .Select(e => e.Entity.CategoryId);
 
-        return fromTransactions.Concat(fromRecurrences)
+        var fromPurchases = ChangeTracker.Entries<CardPurchase>()
+            .Where(e => e.State == EntityState.Added || (e.State == EntityState.Modified && e.Property(p => p.CategoryId).IsModified))
+            .Select(e => e.Entity.CategoryId);
+
+        return fromTransactions.Concat(fromRecurrences).Concat(fromPurchases)
             .Where(id => !addedCategories.Contains(id))
             .Distinct()
             .ToList();
@@ -272,7 +314,7 @@ public sealed class AppDbContext(DbContextOptions<AppDbContext> options, ICurren
         if (requested.Except(visible).Any())
         {
             throw new OwnershipViolationException(
-                "Gravação de lançamento ou recorrência recusada: a categoria não existe ou não é visível ao usuário.");
+                "Gravação de lançamento, recorrência ou compra recusada: a categoria não existe ou não é visível ao usuário.");
         }
     }
 
