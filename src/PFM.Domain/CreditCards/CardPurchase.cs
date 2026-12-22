@@ -62,7 +62,7 @@ public sealed class CardPurchase : Entity, IUserOwned
                 ? installmentCount
                 : throw new DomainException($"O número de parcelas deve ser de 1 a {MaxInstallments}."),
         };
-        var amounts = Split(total, installmentCount);
+        var amounts = InstallmentSplit.Of(total, installmentCount);
         card.EnsureCanPurchase(total, usedLimit);
 
         var firstCycle = calendar.CycleMonthOf(date);
@@ -112,18 +112,6 @@ public sealed class CardPurchase : Entity, IUserOwned
     /// <summary>Corrige a classificação. Os estornos acompanham, porque usam a categoria da compra.</summary>
     public void Recategorize(Category category, Category? parent) =>
         CategoryId = EntryRules.EnsureCategoryUsable(UserId, TransactionType.Expense, category, parent);
-
-    /// <summary>Parcelas iguais; os centavos que sobram ficam na primeira. A soma é sempre o total.</summary>
-    internal static IReadOnlyList<decimal> Split(decimal total, int count)
-    {
-        var each = Math.Floor(total * 100m / count) / 100m;
-        if (each <= 0m)
-        {
-            throw new DomainException("O valor é baixo demais para esse número de parcelas.");
-        }
-
-        return [total - (each * (count - 1)), .. Enumerable.Repeat(each, count - 1)];
-    }
 
     private static DateOnly ValidDate(DateOnly date, DateOnly today, string what)
     {

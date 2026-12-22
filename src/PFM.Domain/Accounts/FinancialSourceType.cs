@@ -23,3 +23,13 @@ public enum FinancialSourceType
     /// <summary>Outras fontes.</summary>
     Other = 6,
 }
+
+public static class FinancialSourceTypes
+{
+    /// <summary>
+    /// Benefícios de uso restrito (VR, VA e VT): não são dinheiro livre, e por isso não entram na renda do orçamento
+    /// (decisão 3 de 22/12).
+    /// </summary>
+    public static readonly IReadOnlyList<FinancialSourceType> Benefits =
+        [FinancialSourceType.MealVoucher, FinancialSourceType.FoodVoucher, FinancialSourceType.TransportVoucher];
+}

@@ -239,6 +239,12 @@ public sealed class TransactionService(
             card.RegisterOperation();
         }
 
+        // Pagamento de parcelas: o estorno reabre só as que este lançamento quitou, e disputa com as outras operações do
+        // compromisso (409), como no cartão.
+        var plan = await db.InstallmentPlans.SingleOrDefaultAsync(
+            p => db.InstallmentPayments.Any(x => x.TransactionId == id && x.PlanId == p.Id), cancellationToken);
+        plan?.RegisterOperation();
+
         db.Transactions.Add(reversal);
         await db.SaveChangesAsync(cancellationToken);
         return TransactionResponse.From(reversal);

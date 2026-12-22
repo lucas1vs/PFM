@@ -1,7 +1,9 @@
 using Microsoft.EntityFrameworkCore;
 using PFM.Domain.Accounts;
+using PFM.Domain.Budgets;
 using PFM.Domain.Categories;
 using PFM.Domain.CreditCards;
+using PFM.Domain.InstallmentPlans;
 using PFM.Domain.Recurrences;
 using PFM.Domain.Transactions;
 
@@ -35,6 +37,22 @@ public interface IAppDbContext
     DbSet<CardInstallment> CardInstallments { get; }
 
     DbSet<CardRefund> CardRefunds { get; }
+
+    DbSet<InstallmentPlan> InstallmentPlans { get; }
+
+    DbSet<PlanInstallment> PlanInstallments { get; }
+
+    DbSet<InstallmentPayment> InstallmentPayments { get; }
+
+    DbSet<InstallmentChange> InstallmentChanges { get; }
+
+    DbSet<Budget> Budgets { get; }
+
+    DbSet<BudgetItem> BudgetItems { get; }
+
+    DbSet<BudgetClosure> BudgetClosures { get; }
+
+    DbSet<BudgetClosureItem> BudgetClosureItems { get; }
 
     Task<int> SaveChangesAsync(CancellationToken cancellationToken = default);
 }

@@ -16,7 +16,7 @@ partial class AppDbContextModelSnapshot : ModelSnapshot
     // If you encounter a merge conflict in the line below, it means you need to
     // discard one of the migration branches and recreate its migrations on top of
     // the other branch. See https://aka.ms/efcore-docs-migrations-conflicts for more info.
-    public override string LastMigrationId => "20261222034100_AddCreditCards";
+    public override string LastMigrationId => "20261222134241_AddInstallmentPlansAndBudgets";
 
     protected override void BuildModel(ModelBuilder modelBuilder)
     {
@@ -191,6 +191,173 @@ partial class AppDbContextModelSnapshot : ModelSnapshot
                     .HasFilter("[ArchivedAt] IS NULL");
 
                 b.ToTable("FinancialSources");
+            });
+
+        modelBuilder.Entity("PFM.Domain.Budgets.Budget", b =>
+            {
+                b.Property<Guid>("Id")
+                    .HasColumnType("uniqueidentifier");
+
+                b.Property<DateTimeOffset?>("ClosedAt")
+                    .HasColumnType("datetimeoffset");
+
+                b.Property<DateTimeOffset>("CreatedAt")
+                    .HasColumnType("datetimeoffset");
+
+                b.Property<decimal?>("FixedIncome")
+                    .HasPrecision(18, 2)
+                    .HasColumnType("decimal(18,2)");
+
+                b.Property<DateTimeOffset?>("IncomeFixedAt")
+                    .HasColumnType("datetimeoffset");
+
+                b.Property<DateOnly>("Month")
+                    .HasColumnType("date");
+
+                b.Property<int>("OperationCount")
+                    .HasColumnType("int");
+
+                b.Property<Guid>("UserId")
+                    .IsConcurrencyToken()
+                    .HasColumnType("uniqueidentifier");
+
+                b.Property<byte[]>("Version")
+                    .IsConcurrencyToken()
+                    .ValueGeneratedOnAddOrUpdate()
+                    .HasColumnType("rowversion");
+
+                b.HasKey("Id");
+
+                b.HasIndex("UserId", "Month")
+                    .IsUnique();
+
+                b.ToTable("Budgets", t =>
+                    {
+                        t.HasCheckConstraint("CK_Budgets_FixedIncome", "([FixedIncome] IS NULL AND [IncomeFixedAt] IS NULL) OR ([FixedIncome] > 0 AND [IncomeFixedAt] IS NOT NULL)");
+
+                        t.HasCheckConstraint("CK_Budgets_Month", "DAY([Month]) = 1");
+                    });
+            });
+
+        modelBuilder.Entity("PFM.Domain.Budgets.BudgetClosure", b =>
+            {
+                b.Property<Guid>("Id")
+                    .HasColumnType("uniqueidentifier");
+
+                b.Property<Guid>("BudgetId")
+                    .HasColumnType("uniqueidentifier");
+
+                b.Property<DateTimeOffset>("CreatedAt")
+                    .HasColumnType("datetimeoffset");
+
+                b.Property<decimal>("Income")
+                    .HasPrecision(18, 2)
+                    .HasColumnType("decimal(18,2)");
+
+                b.Property<DateTimeOffset?>("ReopenedAt")
+                    .HasColumnType("datetimeoffset");
+
+                b.Property<Guid>("UserId")
+                    .IsConcurrencyToken()
+                    .HasColumnType("uniqueidentifier");
+
+                b.HasKey("Id");
+
+                b.HasIndex("BudgetId")
+                    .IsUnique()
+                    .HasFilter("[ReopenedAt] IS NULL");
+
+                b.HasIndex("UserId", "BudgetId");
+
+                b.ToTable("BudgetClosures");
+            });
+
+        modelBuilder.Entity("PFM.Domain.Budgets.BudgetClosureItem", b =>
+            {
+                b.Property<Guid>("Id")
+                    .HasColumnType("uniqueidentifier");
+
+                b.Property<Guid>("CategoryId")
+                    .HasColumnType("uniqueidentifier");
+
+                b.Property<Guid>("ClosureId")
+                    .HasColumnType("uniqueidentifier");
+
+                b.Property<DateTimeOffset>("CreatedAt")
+                    .HasColumnType("datetimeoffset");
+
+                b.Property<decimal?>("FixedAmount")
+                    .HasPrecision(18, 2)
+                    .HasColumnType("decimal(18,2)");
+
+                b.Property<decimal>("Limit")
+                    .HasPrecision(18, 2)
+                    .HasColumnType("decimal(18,2)");
+
+                b.Property<decimal?>("Percent")
+                    .HasPrecision(5, 2)
+                    .HasColumnType("decimal(5,2)");
+
+                b.Property<Guid>("UserId")
+                    .IsConcurrencyToken()
+                    .HasColumnType("uniqueidentifier");
+
+                b.HasKey("Id");
+
+                b.HasIndex("CategoryId");
+
+                b.HasIndex("ClosureId", "CategoryId")
+                    .IsUnique();
+
+                b.HasIndex("UserId", "ClosureId");
+
+                b.ToTable("BudgetClosureItems");
+            });
+
+        modelBuilder.Entity("PFM.Domain.Budgets.BudgetItem", b =>
+            {
+                b.Property<Guid>("Id")
+                    .HasColumnType("uniqueidentifier");
+
+                b.Property<Guid>("BudgetId")
+                    .HasColumnType("uniqueidentifier");
+
+                b.Property<Guid>("CategoryId")
+                    .HasColumnType("uniqueidentifier");
+
+                b.Property<DateTimeOffset>("CreatedAt")
+                    .HasColumnType("datetimeoffset");
+
+                b.Property<decimal?>("FixedAmount")
+                    .HasPrecision(18, 2)
+                    .HasColumnType("decimal(18,2)");
+
+                b.Property<decimal?>("Percent")
+                    .HasPrecision(5, 2)
+                    .HasColumnType("decimal(5,2)");
+
+                b.Property<Guid>("UserId")
+                    .IsConcurrencyToken()
+                    .HasColumnType("uniqueidentifier");
+
+                b.Property<byte[]>("Version")
+                    .IsConcurrencyToken()
+                    .ValueGeneratedOnAddOrUpdate()
+                    .HasColumnType("rowversion");
+
+                b.HasKey("Id");
+
+                b.HasIndex("CategoryId");
+
+                b.HasIndex("BudgetId", "CategoryId")
+                    .IsUnique();
+
+                b.HasIndex("UserId", "BudgetId");
+
+                b.ToTable("BudgetItems", t =>
+                    {
+                        t.HasCheckConstraint("CK_BudgetItems_Limit", "([Percent] > 0 AND [Percent] <= 100 AND [FixedAmount] IS NULL) OR ([Percent] IS NULL AND [FixedAmount] > 0)");
+                    });
             });
 
         modelBuilder.Entity("PFM.Domain.Categories.Category", b =>
@@ -526,6 +693,193 @@ partial class AppDbContextModelSnapshot : ModelSnapshot
                         t.HasCheckConstraint("CK_CreditCards_Days", "[ClosingDay] BETWEEN 1 AND 31 AND [DueDay] BETWEEN 1 AND 31");
 
                         t.HasCheckConstraint("CK_CreditCards_Limit", "[Limit] > 0");
+                    });
+            });
+
+        modelBuilder.Entity("PFM.Domain.InstallmentPlans.InstallmentChange", b =>
+            {
+                b.Property<Guid>("Id")
+                    .HasColumnType("uniqueidentifier");
+
+                b.Property<DateTimeOffset>("CreatedAt")
+                    .HasColumnType("datetimeoffset");
+
+                b.Property<Guid>("InstallmentId")
+                    .HasColumnType("uniqueidentifier");
+
+                b.Property<decimal>("NewAmount")
+                    .HasPrecision(18, 2)
+                    .HasColumnType("decimal(18,2)");
+
+                b.Property<DateOnly>("NewDueDate")
+                    .HasColumnType("date");
+
+                b.Property<Guid>("PlanId")
+                    .HasColumnType("uniqueidentifier");
+
+                b.Property<decimal>("PreviousAmount")
+                    .HasPrecision(18, 2)
+                    .HasColumnType("decimal(18,2)");
+
+                b.Property<DateOnly>("PreviousDueDate")
+                    .HasColumnType("date");
+
+                b.Property<Guid>("UserId")
+                    .IsConcurrencyToken()
+                    .HasColumnType("uniqueidentifier");
+
+                b.HasKey("Id");
+
+                b.HasIndex("UserId", "PlanId", "InstallmentId");
+
+                b.ToTable("InstallmentChanges");
+            });
+
+        modelBuilder.Entity("PFM.Domain.InstallmentPlans.InstallmentPayment", b =>
+            {
+                b.Property<Guid>("Id")
+                    .HasColumnType("uniqueidentifier");
+
+                b.Property<DateTimeOffset>("CreatedAt")
+                    .HasColumnType("datetimeoffset");
+
+                b.Property<Guid>("InstallmentId")
+                    .HasColumnType("uniqueidentifier");
+
+                b.Property<bool>("IsPayoff")
+                    .HasColumnType("bit");
+
+                b.Property<Guid>("PlanId")
+                    .HasColumnType("uniqueidentifier");
+
+                b.Property<decimal>("SettledAmount")
+                    .HasPrecision(18, 2)
+                    .HasColumnType("decimal(18,2)");
+
+                b.Property<Guid>("TransactionId")
+                    .HasColumnType("uniqueidentifier");
+
+                b.Property<Guid>("UserId")
+                    .IsConcurrencyToken()
+                    .HasColumnType("uniqueidentifier");
+
+                b.HasKey("Id");
+
+                b.HasIndex("TransactionId", "InstallmentId")
+                    .IsUnique();
+
+                b.HasIndex("UserId", "TransactionId");
+
+                b.HasIndex("UserId", "PlanId", "InstallmentId");
+
+                b.ToTable("InstallmentPayments", t =>
+                    {
+                        t.HasCheckConstraint("CK_InstallmentPayments_SettledAmount", "[SettledAmount] > 0");
+                    });
+            });
+
+        modelBuilder.Entity("PFM.Domain.InstallmentPlans.InstallmentPlan", b =>
+            {
+                b.Property<Guid>("Id")
+                    .HasColumnType("uniqueidentifier");
+
+                b.Property<Guid>("CategoryId")
+                    .HasColumnType("uniqueidentifier");
+
+                b.Property<DateTimeOffset>("CreatedAt")
+                    .HasColumnType("datetimeoffset");
+
+                b.Property<string>("Description")
+                    .IsRequired()
+                    .HasMaxLength(200)
+                    .HasColumnType("nvarchar(200)");
+
+                b.Property<DateOnly>("FirstDueDate")
+                    .HasColumnType("date");
+
+                b.Property<int>("InstallmentCount")
+                    .HasColumnType("int");
+
+                b.Property<string>("Notes")
+                    .HasMaxLength(1000)
+                    .HasColumnType("nvarchar(1000)");
+
+                b.Property<int>("OperationCount")
+                    .HasColumnType("int");
+
+                b.Property<decimal>("OriginalAmount")
+                    .HasPrecision(18, 2)
+                    .HasColumnType("decimal(18,2)");
+
+                b.Property<Guid>("SourceId")
+                    .HasColumnType("uniqueidentifier");
+
+                b.Property<Guid>("UserId")
+                    .IsConcurrencyToken()
+                    .HasColumnType("uniqueidentifier");
+
+                b.Property<byte[]>("Version")
+                    .IsConcurrencyToken()
+                    .ValueGeneratedOnAddOrUpdate()
+                    .HasColumnType("rowversion");
+
+                b.HasKey("Id");
+
+                b.HasIndex("CategoryId");
+
+                b.HasIndex("UserId", "SourceId");
+
+                b.ToTable("InstallmentPlans", t =>
+                    {
+                        t.HasCheckConstraint("CK_InstallmentPlans_InstallmentCount", "[InstallmentCount] BETWEEN 1 AND 48");
+
+                        t.HasCheckConstraint("CK_InstallmentPlans_OriginalAmount", "[OriginalAmount] > 0");
+                    });
+            });
+
+        modelBuilder.Entity("PFM.Domain.InstallmentPlans.PlanInstallment", b =>
+            {
+                b.Property<Guid>("Id")
+                    .HasColumnType("uniqueidentifier");
+
+                b.Property<decimal>("Amount")
+                    .HasPrecision(18, 2)
+                    .HasColumnType("decimal(18,2)");
+
+                b.Property<DateTimeOffset?>("CanceledAt")
+                    .HasColumnType("datetimeoffset");
+
+                b.Property<DateTimeOffset>("CreatedAt")
+                    .HasColumnType("datetimeoffset");
+
+                b.Property<DateOnly>("DueDate")
+                    .HasColumnType("date");
+
+                b.Property<int>("Number")
+                    .HasColumnType("int");
+
+                b.Property<bool>("PaidBeforeTracking")
+                    .HasColumnType("bit");
+
+                b.Property<Guid>("PlanId")
+                    .HasColumnType("uniqueidentifier");
+
+                b.Property<Guid>("UserId")
+                    .IsConcurrencyToken()
+                    .HasColumnType("uniqueidentifier");
+
+                b.HasKey("Id");
+
+                b.HasIndex("PlanId", "Number")
+                    .IsUnique();
+
+                b.ToTable("PlanInstallments", t =>
+                    {
+                        t.HasCheckConstraint("CK_PlanInstallments_Amount", "[Amount] > 0");
+
+                        t.HasCheckConstraint("CK_PlanInstallments_Number", "[Number] BETWEEN 1 AND 48");
+
+                        t.HasCheckConstraint("CK_PlanInstallments_PaidBefore", "[PaidBeforeTracking] = 0 OR [CanceledAt] IS NULL");
                     });
             });
 
@@ -886,6 +1240,78 @@ partial class AppDbContextModelSnapshot : ModelSnapshot
                     .IsRequired();
             });
 
+        modelBuilder.Entity("PFM.Domain.Budgets.Budget", b =>
+            {
+                b.HasOne("PFM.Infrastructure.Identity.AppUser", null)
+                    .WithMany()
+                    .HasForeignKey("UserId")
+                    .OnDelete(DeleteBehavior.Restrict)
+                    .IsRequired();
+            });
+
+        modelBuilder.Entity("PFM.Domain.Budgets.BudgetClosure", b =>
+            {
+                b.HasOne("PFM.Infrastructure.Identity.AppUser", null)
+                    .WithMany()
+                    .HasForeignKey("UserId")
+                    .OnDelete(DeleteBehavior.Restrict)
+                    .IsRequired();
+
+                b.HasOne("PFM.Domain.Budgets.Budget", null)
+                    .WithMany()
+                    .HasForeignKey("UserId", "BudgetId")
+                    .HasPrincipalKey("UserId", "Id")
+                    .OnDelete(DeleteBehavior.Restrict)
+                    .IsRequired()
+                    .HasConstraintName("FK_BudgetClosures_Budgets_UserId_BudgetId");
+            });
+
+        modelBuilder.Entity("PFM.Domain.Budgets.BudgetClosureItem", b =>
+            {
+                b.HasOne("PFM.Domain.Categories.Category", null)
+                    .WithMany()
+                    .HasForeignKey("CategoryId")
+                    .OnDelete(DeleteBehavior.Restrict)
+                    .IsRequired();
+
+                b.HasOne("PFM.Infrastructure.Identity.AppUser", null)
+                    .WithMany()
+                    .HasForeignKey("UserId")
+                    .OnDelete(DeleteBehavior.Restrict)
+                    .IsRequired();
+
+                b.HasOne("PFM.Domain.Budgets.BudgetClosure", null)
+                    .WithMany()
+                    .HasForeignKey("UserId", "ClosureId")
+                    .HasPrincipalKey("UserId", "Id")
+                    .OnDelete(DeleteBehavior.Restrict)
+                    .IsRequired()
+                    .HasConstraintName("FK_BudgetClosureItems_BudgetClosures_UserId_ClosureId");
+            });
+
+        modelBuilder.Entity("PFM.Domain.Budgets.BudgetItem", b =>
+            {
+                b.HasOne("PFM.Domain.Categories.Category", null)
+                    .WithMany()
+                    .HasForeignKey("CategoryId")
+                    .OnDelete(DeleteBehavior.Restrict)
+                    .IsRequired();
+
+                b.HasOne("PFM.Infrastructure.Identity.AppUser", null)
+                    .WithMany()
+                    .HasForeignKey("UserId")
+                    .OnDelete(DeleteBehavior.Restrict)
+                    .IsRequired();
+
+                b.HasOne("PFM.Domain.Budgets.Budget", null)
+                    .WithMany()
+                    .HasForeignKey("UserId", "BudgetId")
+                    .HasPrincipalKey("UserId", "Id")
+                    .OnDelete(DeleteBehavior.Restrict)
+                    .IsRequired()
+                    .HasConstraintName("FK_BudgetItems_Budgets_UserId_BudgetId");
+            });
+
         modelBuilder.Entity("PFM.Domain.Categories.Category", b =>
             {
                 b.HasOne("PFM.Domain.Categories.Category", null)
@@ -996,6 +1422,88 @@ partial class AppDbContextModelSnapshot : ModelSnapshot
                     .HasForeignKey("UserId")
                     .OnDelete(DeleteBehavior.Restrict)
                     .IsRequired();
+            });
+
+        modelBuilder.Entity("PFM.Domain.InstallmentPlans.InstallmentChange", b =>
+            {
+                b.HasOne("PFM.Infrastructure.Identity.AppUser", null)
+                    .WithMany()
+                    .HasForeignKey("UserId")
+                    .OnDelete(DeleteBehavior.Restrict)
+                    .IsRequired();
+
+                b.HasOne("PFM.Domain.InstallmentPlans.PlanInstallment", null)
+                    .WithMany()
+                    .HasForeignKey("UserId", "PlanId", "InstallmentId")
+                    .HasPrincipalKey("UserId", "PlanId", "Id")
+                    .OnDelete(DeleteBehavior.Restrict)
+                    .IsRequired()
+                    .HasConstraintName("FK_InstallmentChanges_PlanInstallments_UserId_PlanId_InstallmentId");
+            });
+
+        modelBuilder.Entity("PFM.Domain.InstallmentPlans.InstallmentPayment", b =>
+            {
+                b.HasOne("PFM.Infrastructure.Identity.AppUser", null)
+                    .WithMany()
+                    .HasForeignKey("UserId")
+                    .OnDelete(DeleteBehavior.Restrict)
+                    .IsRequired();
+
+                b.HasOne("PFM.Domain.Transactions.Transaction", null)
+                    .WithMany()
+                    .HasForeignKey("UserId", "TransactionId")
+                    .HasPrincipalKey("UserId", "Id")
+                    .OnDelete(DeleteBehavior.Restrict)
+                    .IsRequired()
+                    .HasConstraintName("FK_InstallmentPayments_Transactions_UserId_TransactionId");
+
+                b.HasOne("PFM.Domain.InstallmentPlans.PlanInstallment", null)
+                    .WithMany()
+                    .HasForeignKey("UserId", "PlanId", "InstallmentId")
+                    .HasPrincipalKey("UserId", "PlanId", "Id")
+                    .OnDelete(DeleteBehavior.Restrict)
+                    .IsRequired()
+                    .HasConstraintName("FK_InstallmentPayments_PlanInstallments_UserId_PlanId_InstallmentId");
+            });
+
+        modelBuilder.Entity("PFM.Domain.InstallmentPlans.InstallmentPlan", b =>
+            {
+                b.HasOne("PFM.Domain.Categories.Category", null)
+                    .WithMany()
+                    .HasForeignKey("CategoryId")
+                    .OnDelete(DeleteBehavior.Restrict)
+                    .IsRequired();
+
+                b.HasOne("PFM.Infrastructure.Identity.AppUser", null)
+                    .WithMany()
+                    .HasForeignKey("UserId")
+                    .OnDelete(DeleteBehavior.Restrict)
+                    .IsRequired();
+
+                b.HasOne("PFM.Domain.Accounts.FinancialSource", null)
+                    .WithMany()
+                    .HasForeignKey("UserId", "SourceId")
+                    .HasPrincipalKey("UserId", "Id")
+                    .OnDelete(DeleteBehavior.Restrict)
+                    .IsRequired()
+                    .HasConstraintName("FK_InstallmentPlans_FinancialSources_UserId_SourceId");
+            });
+
+        modelBuilder.Entity("PFM.Domain.InstallmentPlans.PlanInstallment", b =>
+            {
+                b.HasOne("PFM.Infrastructure.Identity.AppUser", null)
+                    .WithMany()
+                    .HasForeignKey("UserId")
+                    .OnDelete(DeleteBehavior.Restrict)
+                    .IsRequired();
+
+                b.HasOne("PFM.Domain.InstallmentPlans.InstallmentPlan", null)
+                    .WithMany()
+                    .HasForeignKey("UserId", "PlanId")
+                    .HasPrincipalKey("UserId", "Id")
+                    .OnDelete(DeleteBehavior.Restrict)
+                    .IsRequired()
+                    .HasConstraintName("FK_PlanInstallments_InstallmentPlans_UserId_PlanId");
             });
 
         modelBuilder.Entity("PFM.Domain.Recurrences.Recurrence", b =>

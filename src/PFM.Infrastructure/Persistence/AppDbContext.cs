@@ -5,9 +5,11 @@ using Microsoft.EntityFrameworkCore;
 using PFM.Application.Common;
 using PFM.Application.Common.Persistence;
 using PFM.Domain.Accounts;
+using PFM.Domain.Budgets;
 using PFM.Domain.Categories;
 using PFM.Domain.Common;
 using PFM.Domain.CreditCards;
+using PFM.Domain.InstallmentPlans;
 using PFM.Domain.Recurrences;
 using PFM.Domain.Transactions;
 using PFM.Infrastructure.Identity;
@@ -53,6 +55,22 @@ public sealed class AppDbContext(DbContextOptions<AppDbContext> options, ICurren
     public DbSet<CardInstallment> CardInstallments => Set<CardInstallment>();
 
     public DbSet<CardRefund> CardRefunds => Set<CardRefund>();
+
+    public DbSet<InstallmentPlan> InstallmentPlans => Set<InstallmentPlan>();
+
+    public DbSet<PlanInstallment> PlanInstallments => Set<PlanInstallment>();
+
+    public DbSet<InstallmentPayment> InstallmentPayments => Set<InstallmentPayment>();
+
+    public DbSet<InstallmentChange> InstallmentChanges => Set<InstallmentChange>();
+
+    public DbSet<Budget> Budgets => Set<Budget>();
+
+    public DbSet<BudgetItem> BudgetItems => Set<BudgetItem>();
+
+    public DbSet<BudgetClosure> BudgetClosures => Set<BudgetClosure>();
+
+    public DbSet<BudgetClosureItem> BudgetClosureItems => Set<BudgetClosureItem>();
 
     /// <summary>
     /// Lido pelo EF Core a cada consulta (parametrizado por instância do contexto).
@@ -100,6 +118,8 @@ public sealed class AppDbContext(DbContextOptions<AppDbContext> options, ICurren
         EnsureCategoryHierarchy(parents);
         EnsureTransactionChangesAreAllowed();
         EnsureCardEntriesAreConsistent();
+        EnsureInstallmentPlansAreConsistent();
+        EnsureBudgetHistoryIsPreserved();
         var categoryIds = TransactionCategoryIdsToCheck();
         EnsureTransactionCategoriesAreVisible(categoryIds, categoryIds.Count == 0 ? [] : VisibleCategoryIds(categoryIds).ToList());
         return base.SaveChanges(acceptAllChangesOnSuccess);
@@ -114,6 +134,8 @@ public sealed class AppDbContext(DbContextOptions<AppDbContext> options, ICurren
         EnsureCategoryHierarchy(parents);
         EnsureTransactionChangesAreAllowed();
         EnsureCardEntriesAreConsistent();
+        EnsureInstallmentPlansAreConsistent();
+        EnsureBudgetHistoryIsPreserved();
         var categoryIds = TransactionCategoryIdsToCheck();
         EnsureTransactionCategoriesAreVisible(categoryIds, categoryIds.Count == 0 ? [] : await VisibleCategoryIds(categoryIds).ToListAsync(cancellationToken));
         return await base.SaveChangesAsync(acceptAllChangesOnSuccess, cancellationToken);
@@ -272,6 +294,49 @@ public sealed class AppDbContext(DbContextOptions<AppDbContext> options, ICurren
     }
 
     /// <summary>
+    /// Segunda barreira para os parcelamentos: total original e pagamentos nunca mudam, nada é apagado, e o compromisso
+    /// novo é gravado junto com todas as parcelas, cuja soma é o total.
+    /// </summary>
+    private void EnsureInstallmentPlansAreConsistent()
+    {
+        if (ChangesOutside<InstallmentPlan>(nameof(InstallmentPlan.Description), nameof(InstallmentPlan.Notes),
+                nameof(InstallmentPlan.CategoryId), nameof(InstallmentPlan.SourceId), nameof(InstallmentPlan.OperationCount))
+            || ChangesOutside<PlanInstallment>(nameof(PlanInstallment.Amount), nameof(PlanInstallment.DueDate), nameof(PlanInstallment.CanceledAt))
+            || ChangesOutside<InstallmentPayment>()
+            || ChangesOutside<InstallmentChange>())
+        {
+            throw new DomainException("O histórico de um parcelamento não pode ser alterado nem apagado.");
+        }
+
+        var plans = ChangeTracker.Entries<InstallmentPlan>().Where(e => e.State == EntityState.Added).Select(e => e.Entity).ToList();
+        var installments = ChangeTracker.Entries<PlanInstallment>().Where(e => e.State == EntityState.Added)
+            .Select(e => e.Entity).ToLookup(i => i.PlanId);
+        if (plans.Any(p => installments[p.Id].Count() != p.InstallmentCount || installments[p.Id].Sum(i => i.Amount) != p.OriginalAmount)
+            || installments.Any(group => plans.All(p => p.Id != group.Key)))
+        {
+            throw new DomainException("O compromisso e as parcelas dele precisam ser gravados juntos, com a soma igual ao total.");
+        }
+    }
+
+    /// <summary>Fechamentos de orçamento são histórico: só ganham a data de reabertura. O orçamento nunca é apagado.</summary>
+    private void EnsureBudgetHistoryIsPreserved()
+    {
+        if (ChangesOutside<BudgetClosure>(nameof(BudgetClosure.ReopenedAt))
+            || ChangesOutside<BudgetClosureItem>()
+            || ChangeTracker.Entries<Budget>().Any(e => e.State == EntityState.Deleted
+                || (e.State == EntityState.Modified && e.Property(b => b.Month).IsModified)))
+        {
+            throw new DomainException("O histórico de um orçamento não pode ser alterado nem apagado.");
+        }
+    }
+
+    /// <summary>Alguma entidade do tipo vai ser apagada, ou alterada em algo além das propriedades permitidas.</summary>
+    private bool ChangesOutside<T>(params string[] allowed)
+        where T : class =>
+        ChangeTracker.Entries<T>().Any(e => e.State == EntityState.Deleted
+            || (e.State == EntityState.Modified && e.Properties.Any(p => p.IsModified && !allowed.Contains(p.Metadata.Name))));
+
+    /// <summary>
     /// Categorias de lançamentos novos ou recategorizados. A categoria criada no mesmo SaveChanges ainda não está
     /// no banco, mas já passou por <see cref="EnforceOwnership"/> (é do usuário): não precisa ser consultada.
     /// </summary>
@@ -296,7 +361,15 @@ public sealed class AppDbContext(DbContextOptions<AppDbContext> options, ICurren
             .Where(e => e.State == EntityState.Added || (e.State == EntityState.Modified && e.Property(p => p.CategoryId).IsModified))
             .Select(e => e.Entity.CategoryId);
 
-        return fromTransactions.Concat(fromRecurrences).Concat(fromPurchases)
+        var fromPlans = ChangeTracker.Entries<InstallmentPlan>()
+            .Where(e => e.State == EntityState.Added || (e.State == EntityState.Modified && e.Property(p => p.CategoryId).IsModified))
+            .Select(e => e.Entity.CategoryId);
+
+        var fromBudgets = ChangeTracker.Entries<BudgetItem>()
+            .Where(e => e.State is EntityState.Added or EntityState.Modified)
+            .Select(e => e.Entity.CategoryId);
+
+        return fromTransactions.Concat(fromRecurrences).Concat(fromPurchases).Concat(fromPlans).Concat(fromBudgets)
             .Where(id => !addedCategories.Contains(id))
             .Distinct()
             .ToList();
@@ -314,7 +387,7 @@ public sealed class AppDbContext(DbContextOptions<AppDbContext> options, ICurren
         if (requested.Except(visible).Any())
         {
             throw new OwnershipViolationException(
-                "Gravação de lançamento, recorrência ou compra recusada: a categoria não existe ou não é visível ao usuário.");
+                "Gravação de lançamento, recorrência, compra, parcelamento ou orçamento recusada: a categoria não existe ou não é visível ao usuário.");
         }
     }
 
