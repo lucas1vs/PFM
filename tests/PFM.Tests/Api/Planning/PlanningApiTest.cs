@@ -8,7 +8,9 @@ using PFM.Application.Budgets;
 using PFM.Application.CreditCards;
 using PFM.Application.FinancialSources;
 using PFM.Application.InstallmentPlans;
+using PFM.Application.Recurrences;
 using PFM.Application.Reports;
+using PFM.Application.SavingsBoxes;
 using PFM.Application.Transactions;
 using PFM.Infrastructure.Persistence;
 using PFM.Infrastructure.Persistence.Seed;
@@ -18,7 +20,7 @@ using PFM.Tests.Infrastructure;
 namespace PFM.Tests.Api.Planning;
 
 /// <summary>
-/// Base dos testes de parcelamentos e orçamento: API real, SQL Server real (Testcontainers), relógio controlado
+/// Base dos testes de parcelamentos, orçamento e caixinhas: API real, SQL Server real (Testcontainers), relógio controlado
 /// (começa em 15/06/2026) e um interceptador que força duas gravações simultâneas.
 /// </summary>
 public abstract class PlanningApiTest(SqlServerFixture database) : IAsyncLifetime
@@ -49,6 +51,8 @@ public abstract class PlanningApiTest(SqlServerFixture database) : IAsyncLifetim
             services.AddScoped(p => ActivatorUtilities.CreateInstance<TransactionService>(p, clock));
             services.AddScoped(p => ActivatorUtilities.CreateInstance<InstallmentPlanService>(p, clock));
             services.AddScoped(p => ActivatorUtilities.CreateInstance<BudgetService>(p, clock));
+            services.AddScoped(p => ActivatorUtilities.CreateInstance<SavingsBoxService>(p, clock));
+            services.AddScoped(p => ActivatorUtilities.CreateInstance<RecurrenceService>(p, clock));
             services.AddScoped(p => ActivatorUtilities.CreateInstance<CreditCardService>(p, clock));
             services.AddScoped(p => ActivatorUtilities.CreateInstance<CardPurchaseService>(p, clock));
             services.AddScoped(p => ActivatorUtilities.CreateInstance<CardInvoiceService>(p, clock));
