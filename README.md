@@ -219,7 +219,8 @@ Cartões, compras à vista e parceladas, limite, faturas e pagamentos. Todas as 
 | `POST /{id}/purchases` | `{ description, totalAmount, date, categoryId, installments? }` → `201`, com as parcelas e as faturas delas |
 | `PATCH /{id}/purchases/{purchaseId}` | `{ description?, categoryId? }` → `200`; valor, data e parcelas se corrigem com estorno |
 | `POST /{id}/purchases/{purchaseId}/refunds` | `{ amount?, date?, description? }` → `201`; sem `amount`, estorna tudo o que falta (cancelamento) |
-| `GET /{id}/invoices` · `GET /{id}/invoices/{invoiceId}` | `200`; o detalhe traz parcelas, estornos e pagamentos |
+| `GET /{id}/invoices` | `200`, da mais antiga para a mais nova: as que têm movimento ou crédito e, sempre, a do ciclo atual |
+| `GET /{id}/invoices/{invoiceId}` | `200`, com parcelas, estornos e pagamentos |
 | `POST /{id}/invoices/{invoiceId}/payments` | `{ sourceId, amount, date?, description? }` → `201` com o lançamento criado |
 
 **O que cada operação muda:**
@@ -232,6 +233,7 @@ Cartões, compras à vista e parceladas, limite, faturas e pagamentos. Todas as 
 | Estorno da compra | desce, no mês do estorno | não muda | sobe |
 
 - **Fatura:** vai do fechamento anterior até a véspera do próximo; compra no dia do fechamento entra na seguinte. Dias de 1 a 31 (o mês que não tem o dia usa o último). Vence no mês do fechamento se o dia de vencimento for maior que o de fechamento; senão, no mês seguinte.
+- **Ciclo atual sem movimento:** a fatura aparece na lista calculada na hora, com as datas do ciclo, o crédito que vier da anterior e `id: null`, porque ainda não foi gravada (a consulta não grava nada). Ela ganha `id` quando a primeira operação do ciclo a cria.
 - **Situação**, calculada pela data e pelo que falta pagar: `Upcoming` (futura), `Open` (aberta), `Closed` (fechada, a pagar), `Overdue` (passou do vencimento) e `Paid`. Atraso só é indicado: não há cálculo de juros nem bloqueio de compra.
 - **Parcelas:** de 1 a 48, a primeira na fatura da compra e as outras nas seguintes; os centavos que sobram da divisão ficam na primeira.
 - **Limite:** a compra parcelada ocupa o total de uma vez. Compra acima do disponível dá `422`. O limite pode ser reduzido abaixo do utilizado; isso só bloqueia compras novas.

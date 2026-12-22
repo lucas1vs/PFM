@@ -68,9 +68,10 @@ public sealed record CardPurchaseQuery(DateOnly? From, DateOnly? To, int Page = 
 /// <summary>
 /// Fatura. <see cref="TotalAmount"/> = parcelas − estornos − crédito da fatura anterior (negativo quando sobra
 /// crédito); <see cref="RemainingAmount"/> = o que falta pagar; <see cref="CreditToNext"/> = o que passa para a próxima.
+/// <see cref="Id"/> é nulo só na fatura do ciclo atual que ainda não foi gravada (nenhum movimento nela).
 /// </summary>
 public sealed record CardInvoiceResponse(
-    Guid Id,
+    Guid? Id,
     Guid CardId,
     DateOnly StartDate,
     DateOnly ClosingDate,
@@ -84,8 +85,8 @@ public sealed record CardInvoiceResponse(
     decimal RemainingAmount,
     decimal CreditToNext)
 {
-    public static CardInvoiceResponse From(InvoiceAmounts a, DateOnly today) =>
-        new(a.Invoice.Id, a.Invoice.CardId, a.Invoice.StartDate, a.Invoice.ClosingDate, a.Invoice.DueDate,
+    public static CardInvoiceResponse From(InvoiceAmounts a, DateOnly today, bool saved = true) =>
+        new(saved ? a.Invoice.Id : null, a.Invoice.CardId, a.Invoice.StartDate, a.Invoice.ClosingDate, a.Invoice.DueDate,
             a.Invoice.StatusOn(today, a.Remaining), a.Entries.Installments, a.Entries.Refunds, a.CreditFromPrevious,
             a.Total, a.Entries.Payments, a.Remaining, a.CreditToNext);
 }

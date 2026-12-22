@@ -129,6 +129,101 @@ public sealed class CreditCardsEndpointsTests(SqlServerFixture database) : IAsyn
         Assert.Equal(D(2026, 11, 25), late.Installments.Single().ClosingDate);
     }
 
+    // ---------- Fatura do ciclo atual ----------
+
+    [Fact]
+    public async Task CartaoSemCompras_ListaAFaturaAtualZerada_SemGravarNada()
+    {
+        var card = await CardAsync();
+
+        var invoice = (await InvoicesAsync(card.Id)).Single();
+        await InvoicesAsync(card.Id);
+
+        Assert.Equal(new CardInvoiceResponse(null, card.Id, D(2026, 11, 25), D(2026, 12, 25), D(2027, 1, 5),
+            CardInvoiceStatus.Open, 0m, 0m, 0m, 0m, 0m, 0m, 0m), invoice);
+        Assert.Equal(0, await SavedInvoicesAsync(card.Id));
+
+        // A primeira compra grava a mesma fatura, que passa a ter id.
+        await BuyAsync(card.Id, 10m);
+        var saved = (await InvoicesAsync(card.Id)).Single();
+        Assert.NotNull(saved.Id);
+        Assert.Equal((invoice.StartDate, invoice.ClosingDate, invoice.DueDate), (saved.StartDate, saved.ClosingDate, saved.DueDate));
+        Assert.Equal(1, await SavedInvoicesAsync(card.Id));
+    }
+
+    [Fact]
+    public async Task CicloAtualSemMovimento_ApareceNaOrdem_ComOCreditoDaAnterior()
+    {
+        var card = await CardAsync();
+        var purchase = await BuyAsync(card.Id, 100m);
+        await PayAsync(card.Id, (await InvoicesAsync(card.Id)).Single().Id, 100m);
+        await RefundAsync(card.Id, purchase.Purchase.Id, 30m);
+        _clock.Set(2027, 1, 10);
+
+        var invoices = await InvoicesAsync(card.Id);
+
+        Assert.Equal([D(2026, 12, 25), D(2027, 1, 25)], invoices.Select(i => i.ClosingDate));
+        Assert.Equal((CardInvoiceStatus.Paid, 30m), (invoices[0].Status, invoices[0].CreditToNext));
+        Assert.Equal((null, CardInvoiceStatus.Open, 30m, -30m, 0m, 30m),
+            (invoices[1].Id, invoices[1].Status, invoices[1].CreditFromPrevious, invoices[1].TotalAmount, invoices[1].RemainingAmount, invoices[1].CreditToNext));
+        Assert.Equal(1, await SavedInvoicesAsync(card.Id));
+    }
+
+    [Fact]
+    public async Task ViradaDoFechamento_AFaturaAtualVaziaPassaASerASeguinte()
+    {
+        var card = await CardAsync();
+
+        _clock.Set(2026, 12, 24);
+        Assert.Equal((D(2026, 11, 25), D(2026, 12, 25)), await CurrentAsync());
+        _clock.Set(2026, 12, 25);
+        Assert.Equal((D(2026, 12, 25), D(2027, 1, 25)), await CurrentAsync());
+
+        // Com os dias trocados, a virada segue o fechamento novo só a partir do ciclo seguinte.
+        await PatchAsync<CreditCardResponse>($"{Route}/{card.Id}", new { closingDay = 10, dueDay = 17 });
+        _clock.Set(2027, 1, 24);
+        Assert.Equal((D(2026, 12, 25), D(2027, 1, 25)), await CurrentAsync());
+        _clock.Set(2027, 1, 25);
+        Assert.Equal((D(2027, 1, 25), D(2027, 2, 10)), await CurrentAsync());
+
+        async Task<(DateOnly, DateOnly)> CurrentAsync()
+        {
+            var invoice = (await InvoicesAsync(card.Id)).Single();
+            Assert.Equal(CardInvoiceStatus.Open, invoice.Status);
+            Assert.Equal(invoice.ClosingDate, (await GetAsync<CreditCardResponse>($"{Route}/{card.Id}")).CurrentClosingDate);
+            return (invoice.StartDate, invoice.ClosingDate);
+        }
+    }
+
+    [Fact]
+    public async Task CicloAtualVazio_NaoMudaAsFaturasAnterioresNemAsFuturas()
+    {
+        // Só o ciclo de 25/01 a 24/02 fica vazio: compra antiga antes dele e, depois, uma com o relógio adiante.
+        var card = await CardAsync();
+        await BuyAsync(card.Id, 100m);
+        _clock.Set(2027, 2, 26);
+        await BuyAsync(card.Id, 60m, D(2027, 2, 26), installments: 2);
+        var before = await InvoicesAsync(card.Id);
+        Assert.Equal([D(2026, 12, 25), D(2027, 3, 25), D(2027, 4, 25)], before.Select(i => i.ClosingDate));
+
+        _clock.Set(2027, 2, 10);
+        var invoices = await InvoicesAsync(card.Id);
+
+        Assert.Equal([D(2026, 12, 25), D(2027, 2, 25), D(2027, 3, 25), D(2027, 4, 25)], invoices.Select(i => i.ClosingDate));
+        Assert.Equal([CardInvoiceStatus.Overdue, CardInvoiceStatus.Open, CardInvoiceStatus.Upcoming, CardInvoiceStatus.Upcoming], invoices.Select(i => i.Status));
+        Assert.Equal([100m, 0m, 30m, 30m], invoices.Select(i => i.RemainingAmount));
+        Assert.Null(invoices[1].Id);
+        Assert.Equal(before.Select(i => i.Id), invoices.Where(i => i.Id is not null).Select(i => i.Id));
+        Assert.Equal(3, await SavedInvoicesAsync(card.Id));
+    }
+
+    /// <summary>Faturas gravadas do cartão, direto na tabela.</summary>
+    private async Task<int> SavedInvoicesAsync(Guid cardId)
+    {
+        await using var context = database.CreateContext(null);
+        return await context.Database.SqlQuery<int>($"SELECT COUNT(*) AS [Value] FROM CardInvoices WHERE CardId = {cardId}").SingleAsync();
+    }
+
     // ---------- Compras ----------
 
     [Fact]
@@ -201,7 +296,7 @@ public sealed class CreditCardsEndpointsTests(SqlServerFixture database) : IAsyn
         await AssertFieldAsync(await PostRawAsync(url, "{}"), "Description", "Descrição é obrigatória.");
         await AssertStatusAsync(await PostAsync(url, Purchase(10m, category: Guid.NewGuid())), HttpStatusCode.NotFound);
         await AssertFieldAsync(await _alice.Client.GetAsync(url), "From", "Informe o início do período (from).");
-        Assert.Empty(await InvoicesAsync(card.Id));
+        Assert.Equal(0, await SavedInvoicesAsync(card.Id));
     }
 
     [Fact]
@@ -542,7 +637,7 @@ public sealed class CreditCardsEndpointsTests(SqlServerFixture database) : IAsyn
         await AssertStatusAsync(await PostAsync($"{Route}/{card.Id}/purchases", Purchase(100m, installments: 3)), HttpStatusCode.InternalServerError);
 
         Assert.True(_failure.Fired);
-        Assert.Empty(await InvoicesAsync(card.Id));
+        Assert.Equal(0, await SavedInvoicesAsync(card.Id));
         Assert.Equal((0m, 0m), ((await LimitAsync(card.Id)).Used, await ExpensesAsync(2026, 12)));
         Assert.Equal(0, (await GetAsync<PagedResponse<CardPurchaseResponse>>($"{Route}/{card.Id}/purchases?from=2026-12-01&to=2026-12-31")).TotalCount);
         await BuyAsync(card.Id, 100m, installments: 3);
@@ -679,15 +774,15 @@ public sealed class CreditCardsEndpointsTests(SqlServerFixture database) : IAsyn
     private async Task<CardRefundResponse> RefundAsync(Guid cardId, Guid purchaseId, decimal? amount, DateOnly? date = null) =>
         await ReadAsync<CardRefundResponse>(await PostAsync($"{Route}/{cardId}/purchases/{purchaseId}/refunds", new { amount, date }), HttpStatusCode.Created);
 
-    private Task<HttpResponseMessage> PayRawAsync(Guid cardId, Guid invoiceId, decimal amount) =>
+    private Task<HttpResponseMessage> PayRawAsync(Guid cardId, Guid? invoiceId, decimal amount) =>
         PostAsync($"{Route}/{cardId}/invoices/{invoiceId}/payments", new { sourceId = _bank, amount });
 
-    private async Task<TransactionResponse> PayAsync(Guid cardId, Guid invoiceId, decimal amount) =>
+    private async Task<TransactionResponse> PayAsync(Guid cardId, Guid? invoiceId, decimal amount) =>
         await ReadAsync<TransactionResponse>(await PayRawAsync(cardId, invoiceId, amount), HttpStatusCode.Created);
 
     private Task<List<CardInvoiceResponse>> InvoicesAsync(Guid cardId) => GetAsync<List<CardInvoiceResponse>>($"{Route}/{cardId}/invoices");
 
-    private Task<CardInvoiceDetailResponse> InvoiceAsync(Guid cardId, Guid id) => GetAsync<CardInvoiceDetailResponse>($"{Route}/{cardId}/invoices/{id}");
+    private Task<CardInvoiceDetailResponse> InvoiceAsync(Guid cardId, Guid? id) => GetAsync<CardInvoiceDetailResponse>($"{Route}/{cardId}/invoices/{id}");
 
     private async Task<(decimal Used, decimal Available)> LimitAsync(Guid cardId)
     {

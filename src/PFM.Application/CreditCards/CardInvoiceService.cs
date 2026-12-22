@@ -21,17 +21,21 @@ public sealed class CardInvoiceService(
 {
     /// <summary>
     /// Faturas do cartão, da mais antiga para a mais nova, inclusive as futuras com parcelas. As que não têm nenhum
-    /// movimento nem crédito ficam de fora, salvo a do ciclo atual.
+    /// movimento nem crédito ficam de fora, salvo a do ciclo atual, que aparece sempre: se ainda não foi gravada, é
+    /// calculada só para a resposta (sem id e sem gravar nada).
     /// </summary>
     public async Task<IReadOnlyList<CardInvoiceResponse>> ListAsync(Guid cardId, CancellationToken cancellationToken = default)
     {
-        await cards.FindAsync(cardId, cancellationToken, tracking: false);
+        var card = await cards.FindAsync(cardId, cancellationToken, tracking: false);
         var today = BrasiliaTime.Today(timeProvider);
-        var statement = await StatementAsync(cardId, cancellationToken);
+        var invoices = await InvoicesAsync(cardId, cancellationToken);
+        var calendar = new BillingCalendar(card, invoices, timeProvider.GetUtcNow());
+        var current = calendar.InvoiceFor(today);
+        var statement = await CardStatements.OfAsync(db, cardId, [.. invoices, .. calendar.Created], cancellationToken);
         return statement.Invoices
             .Where(i => i.Entries.Installments != 0m || i.Entries.Refunds != 0m || i.Entries.Payments != 0m || i.CreditFromPrevious != 0m
-                || (i.Invoice.StartDate <= today && today < i.Invoice.ClosingDate))
-            .Select(i => CardInvoiceResponse.From(i, today))
+                || i.Invoice == current)
+            .Select(i => CardInvoiceResponse.From(i, today, saved: !calendar.Created.Contains(i.Invoice)))
             .ToList();
     }
 
@@ -82,11 +86,11 @@ public sealed class CardInvoiceService(
         return TransactionResponse.From(payment);
     }
 
-    private async Task<CardStatement> StatementAsync(Guid cardId, CancellationToken cancellationToken)
-    {
-        var invoices = await db.CardInvoices.AsNoTracking().Where(i => i.CardId == cardId).ToListAsync(cancellationToken);
-        return await CardStatements.OfAsync(db, cardId, invoices, cancellationToken);
-    }
+    private async Task<CardStatement> StatementAsync(Guid cardId, CancellationToken cancellationToken) =>
+        await CardStatements.OfAsync(db, cardId, await InvoicesAsync(cardId, cancellationToken), cancellationToken);
+
+    private Task<List<CardInvoice>> InvoicesAsync(Guid cardId, CancellationToken cancellationToken) =>
+        db.CardInvoices.AsNoTracking().Where(i => i.CardId == cardId).ToListAsync(cancellationToken);
 
     private static NotFoundException InvoiceNotFound() => new("Fatura não encontrada.");
 }

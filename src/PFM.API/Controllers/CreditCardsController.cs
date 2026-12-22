@@ -128,7 +128,7 @@ public sealed class CreditCardsController(
 
     // ---------- Faturas ----------
 
-    /// <summary>Faturas da mais antiga para a mais nova, inclusive as futuras que já têm parcelas.</summary>
+    /// <summary>Faturas da mais antiga para a mais nova, inclusive as futuras que já têm parcelas. A do ciclo atual aparece sempre, com <c>id</c> nulo se ainda não tem nenhum movimento.</summary>
     [HttpGet("{id:guid}/invoices")]
     [ProducesResponseType<IReadOnlyList<CardInvoiceResponse>>(StatusCodes.Status200OK)]
     [ProducesResponseType<ProblemDetails>(StatusCodes.Status404NotFound)]
