@@ -3,6 +3,7 @@ using Microsoft.Extensions.DependencyInjection;
 using PFM.Application.Budgets;
 using PFM.Application.Categories;
 using PFM.Application.CreditCards;
+using PFM.Application.Dashboard;
 using PFM.Application.FinancialSources;
 using PFM.Application.InstallmentPlans;
 using PFM.Application.Recurrences;
@@ -30,6 +31,7 @@ public static class DependencyInjection
         services.AddScoped<InstallmentPlanService>();
         services.AddScoped<BudgetService>();
         services.AddScoped<SavingsBoxService>();
+        services.AddScoped<DashboardService>();
 
         return services;
     }
