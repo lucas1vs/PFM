@@ -35,6 +35,7 @@ public abstract class PlanningApiTest(SqlServerFixture database) : IAsyncLifetim
     protected static readonly Guid Salario = GlobalId("Salário");
 
     private readonly SaveInterceptor _saves = new();
+    private readonly QueryPause _queries = new();
     private AuthApiFactory _factory = null!;
 
     private protected TestClock Clock { get; } = new();
@@ -57,7 +58,7 @@ public abstract class PlanningApiTest(SqlServerFixture database) : IAsyncLifetim
             services.AddScoped(p => ActivatorUtilities.CreateInstance<CardPurchaseService>(p, clock));
             services.AddScoped(p => ActivatorUtilities.CreateInstance<CardInvoiceService>(p, clock));
             services.AddScoped(p => ActivatorUtilities.CreateInstance<NetWorthService>(p, clock));
-            services.ConfigureDbContext<AppDbContext>(options => options.AddInterceptors(_saves));
+            services.ConfigureDbContext<AppDbContext>(options => options.AddInterceptors(_saves, _queries));
         });
         Alice = await LoggedInSessionAsync();
         Bank = await CreateSourceAsync(Alice, "Banco");
@@ -121,6 +122,12 @@ public abstract class PlanningApiTest(SqlServerFixture database) : IAsyncLifetim
 
     /// <summary>As próximas <paramref name="count"/> gravações esperam umas pelas outras, já com as leituras feitas.</summary>
     protected void HoldNextSaves(int count) => _saves.HoldNext(count);
+
+    /// <summary>
+    /// A próxima requisição para depois da consulta de número <paramref name="count"/> que contém o texto, já com o resultado,
+    /// até o teste liberar.
+    /// </summary>
+    protected (Task Paused, TaskCompletionSource Release) PauseAfterQuery(string text, int count) => _queries.PauseAfter(text, count);
 
     /// <summary>As duas requisições leem o banco antes de qualquer uma gravar: uma passa e a outra dá 409.</summary>
     protected async Task AssertOneWinsAsync(Func<Task<HttpResponseMessage>> first, Func<Task<HttpResponseMessage>> second)

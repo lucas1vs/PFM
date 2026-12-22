@@ -90,7 +90,7 @@ public sealed class NetWorthService(
             .ToListAsync(cancellationToken);
 
         // Sem dado nenhum até a data (tudo o que havia deixou de contar), o recalculado é zero.
-        var recalculated = await TotalsAsync(first, cancellationToken) ?? new NetWorthTotals(0m, 0m, 0m, 0m, 0m, 0m);
+        var recalculated = await TotalsAsync(first, cancellationToken) ?? new NetWorthTotals(0m, 0m, 0m, 0m, 0m, 0m, 0m);
         var inForce = corrections.Count > 0 ? corrections[^1].Totals() : snapshot.Totals();
         var correction = snapshot.Correct(inForce, recalculated, request.Reason, timeProvider.GetUtcNow());
 
@@ -99,9 +99,14 @@ public sealed class NetWorthService(
         return NetWorthSnapshotResponse.From(snapshot, [.. corrections, correction]);
     }
 
+    /// <summary>
+    /// Totais do fim do mês, lidos como um instante só: uma movimentação simultânea entra inteira ou não entra. Sem isso, um
+    /// pagamento no meio das consultas gravaria no histórico o dinheiro de antes com a dívida de depois.
+    /// </summary>
     private async Task<NetWorthTotals?> TotalsAsync(DateOnly month, CancellationToken cancellationToken)
     {
-        var (sheet, hasData) = await NetWorthSheets.LoadAsync(db, ReportMonths.LastDay(month), cancellationToken);
+        var (sheet, hasData) = await db.ReadConsistentlyAsync(
+            token => NetWorthSheets.LoadAsync(db, ReportMonths.LastDay(month), token), cancellationToken);
         return hasData ? sheet.Totals : null;
     }
 

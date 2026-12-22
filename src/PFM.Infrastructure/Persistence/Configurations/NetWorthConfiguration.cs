@@ -27,9 +27,9 @@ internal sealed class NetWorthSnapshotConfiguration : IEntityTypeConfiguration<N
 
     /// <summary>Os consolidados são a soma dos grupos, e nenhum grupo é negativo.</summary>
     internal const string TotalsCheck =
-        "[GeneralMoney] >= 0 AND [Benefits] >= 0 AND [SavingsBoxes] >= 0 "
+        "[GeneralMoney] >= 0 AND [Benefits] >= 0 AND [SavingsBoxes] >= 0 AND [CardCredits] >= 0 "
         + "AND [CreditCards] >= 0 AND [InstallmentPlans] >= 0 AND [OtherObligations] >= 0 "
-        + "AND [TotalAssets] = [GeneralMoney] + [Benefits] + [SavingsBoxes] "
+        + "AND [TotalAssets] = [GeneralMoney] + [Benefits] + [SavingsBoxes] + [CardCredits] "
         + "AND [TotalLiabilities] = [CreditCards] + [InstallmentPlans] + [OtherObligations] "
         + "AND [NetWorth] = [TotalAssets] - [TotalLiabilities]";
 }

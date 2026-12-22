@@ -12,7 +12,7 @@ public sealed class NetWorthTests
     private static readonly DateOnly May = new(2026, 5, 1);
     private static readonly DateOnly Today = new(2026, 6, 15);
     private static readonly DateTimeOffset Now = new(2026, 6, 15, 15, 0, 0, TimeSpan.Zero);
-    private static readonly NetWorthTotals Totals = new(100m, 20m, 30m, 40m, 5m, 1m);
+    private static readonly NetWorthTotals Totals = new(100m, 20m, 30m, 7m, 40m, 5m, 1m);
 
     private static NetWorthItem Source(FinancialSourceType type, decimal balance) => new(Guid.NewGuid(), type.ToString(), balance, type);
 
@@ -62,12 +62,14 @@ public sealed class NetWorthTests
     }
 
     [Fact]
-    public void CreditoNoCartao_FicaAParte_ENaoAbateOutroCartao()
+    public void CreditoNoCartao_EhAtivoSeparado_ENaoAbateOutroCartao()
     {
-        var sheet = new NetWorthSheet([], [Debt(200m), Debt(-80m)], []);
+        var sheet = new NetWorthSheet([Source(FinancialSourceType.BankAccount, 1_000m)], [Debt(200m), Debt(-80m)], []);
 
-        Assert.Equal((200m, -200m), (sheet.Totals.CreditCards, sheet.Totals.NetWorth));
+        Assert.Equal((1_000m, 80m, 1_080m), (sheet.Totals.GeneralMoney, sheet.Totals.CardCredits, sheet.Totals.TotalAssets));
+        Assert.Equal((200m, 200m, 880m), (sheet.Totals.CreditCards, sheet.Totals.TotalLiabilities, sheet.Totals.NetWorth));
         Assert.Equal(80m, Assert.Single(sheet.CardCredits).Amount);
+        Assert.Equal(200m, Assert.Single(sheet.CreditCards).Amount);
     }
 
     [Fact]
@@ -75,7 +77,7 @@ public sealed class NetWorthTests
     {
         var sheet = new NetWorthSheet([Source(FinancialSourceType.Cash, 0m)], [Debt(0m)], [Debt(0m)]);
 
-        Assert.Equal(new NetWorthTotals(0m, 0m, 0m, 0m, 0m, 0m), sheet.Totals);
+        Assert.Equal(new NetWorthTotals(0m, 0m, 0m, 0m, 0m, 0m, 0m), sheet.Totals);
         Assert.Empty(sheet.GeneralMoney.Concat(sheet.CreditCards).Concat(sheet.InstallmentPlans));
     }
 
@@ -85,7 +87,7 @@ public sealed class NetWorthTests
         var snapshot = NetWorthSnapshot.Take(UserId, new DateOnly(2026, 5, 20), Totals, Today, Now);
 
         Assert.Equal((UserId, May, Now, 0), (snapshot.UserId, snapshot.Month, snapshot.CreatedAt, snapshot.CorrectionCount));
-        Assert.Equal((150m, 46m, 104m), (snapshot.TotalAssets, snapshot.TotalLiabilities, snapshot.NetWorth));
+        Assert.Equal((157m, 46m, 111m), (snapshot.TotalAssets, snapshot.TotalLiabilities, snapshot.NetWorth));
         Assert.Equal(Totals, snapshot.Totals());
     }
 

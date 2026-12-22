@@ -16,7 +16,7 @@ partial class AppDbContextModelSnapshot : ModelSnapshot
     // If you encounter a merge conflict in the line below, it means you need to
     // discard one of the migration branches and recreate its migrations on top of
     // the other branch. See https://aka.ms/efcore-docs-migrations-conflicts for more info.
-    public override string LastMigrationId => "20261222213255_AddNetWorthSnapshots";
+    public override string LastMigrationId => "20261222215210_AddNetWorthSnapshots";
 
     protected override void BuildModel(ModelBuilder modelBuilder)
     {
@@ -892,6 +892,10 @@ partial class AppDbContextModelSnapshot : ModelSnapshot
                     .HasPrecision(18, 2)
                     .HasColumnType("decimal(18,2)");
 
+                b.Property<decimal>("CardCredits")
+                    .HasPrecision(18, 2)
+                    .HasColumnType("decimal(18,2)");
+
                 b.Property<DateTimeOffset>("CreatedAt")
                     .HasColumnType("datetimeoffset");
 
@@ -952,7 +956,7 @@ partial class AppDbContextModelSnapshot : ModelSnapshot
                     {
                         t.HasCheckConstraint("CK_NetWorthCorrections_Number", "[Number] >= 1");
 
-                        t.HasCheckConstraint("CK_NetWorthCorrections_Totals", "[GeneralMoney] >= 0 AND [Benefits] >= 0 AND [SavingsBoxes] >= 0 AND [CreditCards] >= 0 AND [InstallmentPlans] >= 0 AND [OtherObligations] >= 0 AND [TotalAssets] = [GeneralMoney] + [Benefits] + [SavingsBoxes] AND [TotalLiabilities] = [CreditCards] + [InstallmentPlans] + [OtherObligations] AND [NetWorth] = [TotalAssets] - [TotalLiabilities]");
+                        t.HasCheckConstraint("CK_NetWorthCorrections_Totals", "[GeneralMoney] >= 0 AND [Benefits] >= 0 AND [SavingsBoxes] >= 0 AND [CardCredits] >= 0 AND [CreditCards] >= 0 AND [InstallmentPlans] >= 0 AND [OtherObligations] >= 0 AND [TotalAssets] = [GeneralMoney] + [Benefits] + [SavingsBoxes] + [CardCredits] AND [TotalLiabilities] = [CreditCards] + [InstallmentPlans] + [OtherObligations] AND [NetWorth] = [TotalAssets] - [TotalLiabilities]");
                     });
             });
 
@@ -962,6 +966,10 @@ partial class AppDbContextModelSnapshot : ModelSnapshot
                     .HasColumnType("uniqueidentifier");
 
                 b.Property<decimal>("Benefits")
+                    .HasPrecision(18, 2)
+                    .HasColumnType("decimal(18,2)");
+
+                b.Property<decimal>("CardCredits")
                     .HasPrecision(18, 2)
                     .HasColumnType("decimal(18,2)");
 
@@ -1024,7 +1032,7 @@ partial class AppDbContextModelSnapshot : ModelSnapshot
                     {
                         t.HasCheckConstraint("CK_NetWorthSnapshots_Month", "DAY([Month]) = 1");
 
-                        t.HasCheckConstraint("CK_NetWorthSnapshots_Totals", "[GeneralMoney] >= 0 AND [Benefits] >= 0 AND [SavingsBoxes] >= 0 AND [CreditCards] >= 0 AND [InstallmentPlans] >= 0 AND [OtherObligations] >= 0 AND [TotalAssets] = [GeneralMoney] + [Benefits] + [SavingsBoxes] AND [TotalLiabilities] = [CreditCards] + [InstallmentPlans] + [OtherObligations] AND [NetWorth] = [TotalAssets] - [TotalLiabilities]");
+                        t.HasCheckConstraint("CK_NetWorthSnapshots_Totals", "[GeneralMoney] >= 0 AND [Benefits] >= 0 AND [SavingsBoxes] >= 0 AND [CardCredits] >= 0 AND [CreditCards] >= 0 AND [InstallmentPlans] >= 0 AND [OtherObligations] >= 0 AND [TotalAssets] = [GeneralMoney] + [Benefits] + [SavingsBoxes] + [CardCredits] AND [TotalLiabilities] = [CreditCards] + [InstallmentPlans] + [OtherObligations] AND [NetWorth] = [TotalAssets] - [TotalLiabilities]");
                     });
             });
 

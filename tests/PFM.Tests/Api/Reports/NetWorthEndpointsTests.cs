@@ -159,22 +159,113 @@ public sealed class NetWorthEndpointsTests(SqlServerFixture database) : Planning
     }
 
     [Fact]
-    public async Task Cartao_EstornoDaCompra_AbateADivida_EOCreditoFicaAParte()
+    public async Task Cartao_EstornoDaCompra_AbateADivida()
     {
         await AdjustAsync(1_000m);
         var card = await CardAsync();
-        var other = await CardAsync("Outro");
-        await BuyAsync(other, 10m);
         var old = await BuyAsync(card, 100m, D(2026, 5, 10));
 
         // A fatura de maio continua a pagar, mas o estorno em junho zera o que se deve no cartão.
         await RefundAsync(card, old);
-        Assert.Equal((1_000m, 10m, 990m), await SummaryAsync());
+        Assert.Equal((1_000m, 0m, 1_000m), await SummaryAsync());
 
-        // Paga e depois estornada: sobra crédito, que não é dinheiro disponível nem abate o outro cartão.
+        // Pagá-la mesmo assim troca dinheiro por crédito: o patrimônio não muda.
         await PayInvoiceAsync(card, 100m);
+        Assert.Equal((1_000m, 0m, 1_000m), await SummaryAsync());
+        Assert.Equal(100m, (await NetWorthAsync()).Assets.CardCredits.Total);
+    }
+
+    [Fact]
+    public async Task CreditoNoCartao_SemDivida_EhAtivo_SeparadoDoBanco()
+    {
+        await AdjustAsync(1_080m);
+        var card = await CardAsync();
+        await CreditAsync(card, 80m);
+
         var result = await NetWorthAsync();
-        Assert.Equal((900m, 10m, 890m, 100m), (result.Assets.Total, result.Liabilities.Total, result.NetWorth, result.CardCredits.Total));
+
+        Assert.Equal((1_000m, 80m, 1_080m, 0m, 1_080m),
+            (result.Assets.GeneralMoney.Total, result.Assets.CardCredits.Total, result.Assets.Total, result.Liabilities.Total, result.NetWorth));
+        Assert.Equal((card, "Nubank", 80m), Assert.Single(result.Assets.CardCredits.Items) is var item ? (item.Id, item.Name, item.Amount) : default);
+    }
+
+    [Fact]
+    public async Task CartaoComDivida_NaoTemCredito()
+    {
+        await AdjustAsync(1_000m);
+        await BuyAsync(await CardAsync(), 200m);
+
+        var result = await NetWorthAsync();
+
+        Assert.Empty(result.Assets.CardCredits.Items);
+        Assert.Equal((1_000m, 200m, 800m), (result.Assets.Total, result.Liabilities.CreditCards.Total, result.NetWorth));
+    }
+
+    [Fact]
+    public async Task CreditoDeUmCartao_NaoCompensaADividaDoOutro()
+    {
+        await AdjustAsync(1_080m);
+        await CreditAsync(await CardAsync(), 80m);
+        await BuyAsync(await CardAsync("Outro"), 200m);
+
+        var result = await NetWorthAsync();
+
+        Assert.Equal(("Nubank", 80m), Assert.Single(result.Assets.CardCredits.Items) is var credit ? (credit.Name, credit.Amount) : default);
+        Assert.Equal(("Outro", 200m), Assert.Single(result.Liabilities.CreditCards.Items) is var debt ? (debt.Name, debt.Amount) : default);
+        Assert.Equal((1_080m, 200m, 880m), (result.Assets.Total, result.Liabilities.Total, result.NetWorth));
+    }
+
+    [Fact]
+    public async Task Credito_UsadoAosPoucos_ViraDividaSoQuandoAcaba_EOEstornoODevolve()
+    {
+        await AdjustAsync(1_080m);
+        var card = await CardAsync();
+        await CreditAsync(card, 80m);
+
+        var purchase = await BuyAsync(card, 30m);
+        Assert.Equal((1_050m, 0m, 1_050m), await SummaryAsync());
+        Assert.Equal(50m, (await NetWorthAsync()).Assets.CardCredits.Total);
+
+        await BuyAsync(card, 70m); // passa do crédito em 20
+        Assert.Equal((1_000m, 20m, 980m), await SummaryAsync());
+
+        await RefundAsync(card, purchase); // e volta a sobrar 10
+        Assert.Equal((1_010m, 0m, 1_010m), await SummaryAsync());
+        Assert.Equal(10m, (await NetWorthAsync()).Assets.CardCredits.Total);
+    }
+
+    [Fact]
+    public async Task PagarFatura_EEstornarOPagamento_NaoMudamOPatrimonio_ComCreditoOuSem()
+    {
+        await AdjustAsync(1_000m);
+        var card = await CardAsync();
+        var purchase = await BuyAsync(card, 100m);
+        Assert.Equal((1_000m, 100m, 900m), await SummaryAsync());
+        var payment = await PayInvoiceAsync(card, 100m);
+        Assert.Equal((900m, 0m, 900m), await SummaryAsync());
+
+        await RefundAsync(card, purchase); // só o estorno da compra devolve patrimônio
+        Assert.Equal((1_000m, 0m, 1_000m), await SummaryAsync());
+        await ReverseAsync(payment); // o crédito volta a ser dinheiro no banco
+        Assert.Equal((1_000m, 0m, 1_000m), await SummaryAsync());
+        Assert.Empty((await NetWorthAsync()).Assets.CardCredits.Items);
+    }
+
+    [Fact]
+    public async Task Credito_FicaNoRegistroDoMes_ENaCorrecao()
+    {
+        await AdjustAsync(1_080m, date: D(2026, 5, 1));
+        var card = await CardAsync();
+        Clock.Set(2026, 5, 20);
+        await CreditAsync(card, 80m);
+        Clock.Set(2026, 6, 15);
+
+        var values = (await GenerateAsync("2026-05")).Values;
+        Assert.Equal((1_000m, 80m, 1_080m, 1_080m), (values.GeneralMoney, values.CardCredits, values.TotalAssets, values.NetWorth));
+
+        await BuyAsync(card, 30m, D(2026, 5, 25));
+        var corrected = await CorrectAsync("2026-05", "Compra esquecida");
+        Assert.Equal((50m, 1_050m, 80m), (corrected.Values.CardCredits, corrected.Values.NetWorth, corrected.Original.CardCredits));
     }
 
     // ---------- Parcelamentos ----------
@@ -403,6 +494,102 @@ public sealed class NetWorthEndpointsTests(SqlServerFixture database) : Planning
         Assert.Equal(0m, (await GenerateAsync("2026-06")).Values.InstallmentPlans);
     }
 
+    // ---------- Consistência com gravação simultânea ----------
+
+    /// <summary>
+    /// A geração para depois de cada uma das consultas que somam lançamentos, e outra requisição tenta gravar naquele instante.
+    /// O registro precisa ser o de antes ou o de depois da gravação, inteiro.
+    /// </summary>
+    [Theory]
+    [InlineData("fatura", 1)]
+    [InlineData("fatura", 2)]
+    [InlineData("fatura", 3)]
+    [InlineData("caixinha", 1)]
+    [InlineData("caixinha", 2)]
+    [InlineData("parcela", 1)]
+    [InlineData("parcela", 2)]
+    [InlineData("parcela", 3)]
+    public async Task Registrar_ComGravacaoNoMeio_NuncaMisturaDoisMomentos(string movement, int afterQuery)
+    {
+        var (write, before, after) = await ConcurrentScenarioAsync(movement);
+
+        var generation = await RunWithWriteInTheMiddleAsync(() => PostAsync(Snapshots, new { month = "2026-05" }), write, afterQuery);
+
+        var snapshot = await ReadAsync<NetWorthSnapshotResponse>(generation, HttpStatusCode.Created);
+        Assert.Contains(Parts(snapshot.Values), new[] { before, after });
+
+        // A gravação que esperou não se perdeu: o estado final é o de depois dela.
+        Assert.Equal(after, Parts(await CurrentValuesAsync()));
+    }
+
+    [Theory]
+    [InlineData("fatura", 1)]
+    [InlineData("caixinha", 1)]
+    [InlineData("parcela", 2)]
+    public async Task Corrigir_ComGravacaoNoMeio_NuncaMisturaDoisMomentos(string movement, int afterQuery)
+    {
+        await AdjustAsync(1m, date: D(2026, 5, 1));
+        await GenerateAsync("2026-05");
+        var (write, before, after) = await ConcurrentScenarioAsync(movement);
+
+        var correction = await RunWithWriteInTheMiddleAsync(() => PostAsync($"{Snapshots}/2026-05/corrections"), write, afterQuery);
+
+        var snapshot = await ReadAsync<NetWorthSnapshotResponse>(correction, HttpStatusCode.Created);
+        Assert.Contains(Parts(snapshot.Values), new[] { before, after });
+        Assert.Equal(1m, snapshot.Original.NetWorth);
+    }
+
+    /// <summary>Tudo em maio: banco com 5.000, compra de 1.000, caixinha vazia e parcelas de 100; e a gravação que vai concorrer.</summary>
+    private async Task<(Func<Task<HttpResponseMessage>> Write, SheetParts Before, SheetParts After)> ConcurrentScenarioAsync(string movement)
+    {
+        await AdjustAsync(5_000m, date: D(2026, 5, 1));
+        var card = await CardAsync();
+        await BuyAsync(card, 1_000m, D(2026, 5, 10));
+        var box = await BoxAsync("Reserva", 0m);
+        var plan = await PlanAsync(200m, 2, D(2026, 5, 10));
+        var invoice = (await GetAsync<List<CardInvoiceResponse>>($"{Cards}/{card}/invoices")).First(i => i.RemainingAmount > 0m);
+        var before = Parts(await CurrentValuesAsync());
+        var date = D(2026, 5, 20);
+        return movement switch
+        {
+            "fatura" => (() => PostAsync($"{Cards}/{card}/invoices/{invoice.Id}/payments", new { sourceId = Bank, amount = 1_000m, date }),
+                before, before with { Money = before.Money - 1_000m, Cards = 0m }),
+            "caixinha" => (() => PostAsync($"{Boxes}/{box}/deposits", new { sourceId = Bank, amount = 700m, date }),
+                before, before with { Money = before.Money - 700m, Boxes = 700m }),
+            _ => (() => PostAsync($"{Plans}/{plan}/installments/1/pay", new { date }),
+                before, before with { Money = before.Money - 100m, Plans = 100m }),
+        };
+    }
+
+    /// <summary>
+    /// Para a leitura depois da consulta indicada, dispara a gravação e só então deixa a leitura seguir. A gravação termina
+    /// nesse intervalo (se nada a segura) ou fica esperando a leitura; os dois casos precisam dar um registro consistente.
+    /// </summary>
+    private async Task<HttpResponseMessage> RunWithWriteInTheMiddleAsync(
+        Func<Task<HttpResponseMessage>> read, Func<Task<HttpResponseMessage>> write, int afterQuery)
+    {
+        var (paused, release) = PauseAfterQuery("[Transactions]", afterQuery);
+        var reading = read();
+        await paused.WaitAsync(TimeSpan.FromSeconds(30));
+        var writing = write();
+        await Task.WhenAny(writing, Task.Delay(TimeSpan.FromSeconds(1)));
+        release.SetResult();
+        await AssertStatusAsync(await writing, HttpStatusCode.Created);
+        return await reading;
+    }
+
+    private sealed record SheetParts(decimal Money, decimal Boxes, decimal Cards, decimal Plans);
+
+    private static SheetParts Parts(NetWorthValues v) => new(v.GeneralMoney, v.SavingsBoxes, v.CreditCards, v.InstallmentPlans);
+
+    /// <summary>A situação de hoje, na forma de um registro. Nestes cenários nada é de junho, então é igual à do fim de maio.</summary>
+    private async Task<NetWorthValues> CurrentValuesAsync()
+    {
+        var (_, netWorth, a, l) = await NetWorthAsync();
+        return new NetWorthValues(a.GeneralMoney.Total, a.Benefits.Total, a.SavingsBoxes.Total, a.CardCredits.Total, a.Total,
+            l.CreditCards.Total, l.InstallmentPlans.Total, l.OtherObligations.Total, l.Total, netWorth);
+    }
+
     // ---------- Segurança ----------
 
     [Fact]
@@ -453,21 +640,23 @@ public sealed class NetWorthEndpointsTests(SqlServerFixture database) : Planning
         var result = await GetAsync<NetWorthResponse>(Route);
         var (assets, liabilities) = (result.Assets, result.Liabilities);
         NetWorthGroup[] groups =
-            [assets.GeneralMoney, assets.Benefits, assets.SavingsBoxes, liabilities.CreditCards, liabilities.InstallmentPlans, liabilities.OtherObligations];
+            [assets.GeneralMoney, assets.Benefits, assets.SavingsBoxes, assets.CardCredits, liabilities.CreditCards, liabilities.InstallmentPlans, liabilities.OtherObligations];
         Assert.All(groups, g => Assert.Equal(g.Total, g.Items.Sum(i => i.Amount)));
-        Assert.Equal(assets.Total, groups[..3].Sum(g => g.Total));
-        Assert.Equal(liabilities.Total, groups[3..].Sum(g => g.Total));
+        Assert.Equal(assets.Total, groups[..4].Sum(g => g.Total));
+        Assert.Equal(liabilities.Total, groups[4..].Sum(g => g.Total));
         Assert.Equal(result.NetWorth, assets.Total - liabilities.Total);
         var ids = groups.SelectMany(g => g.Items).Select(i => i.Id).ToList();
         Assert.Equal(ids.Count, ids.Distinct().Count());
 
         var sources = (await GetAsync<List<FinancialSourceResponse>>("/api/v1/financial-sources?includeArchived=true")).Sum(s => s.Balance);
         var boxes = (await GetAsync<List<SavingsBoxResponse>>($"{Boxes}?includeClosed=true")).Sum(b => b.Balance);
-        var cards = (await GetAsync<List<CreditCardResponse>>($"{Cards}?includeArchived=true")).Sum(c => Math.Max(0m, c.UsedLimit));
+        var used = (await GetAsync<List<CreditCardResponse>>($"{Cards}?includeArchived=true")).Select(c => (c.Id, c.UsedLimit)).ToList();
+        Assert.Equal(used.Where(c => c.UsedLimit > 0m).Order(), liabilities.CreditCards.Items.Select(i => (i.Id, i.Amount)).Order());
+        Assert.Equal(used.Where(c => c.UsedLimit < 0m).Order(), assets.CardCredits.Items.Select(i => (i.Id, -i.Amount)).Order());
         var plans = (await GetAsync<List<InstallmentPlanResponse>>(Plans)).Sum(p => p.Amounts.Remaining);
-        Assert.Equal((sources, boxes, cards, plans),
+        Assert.Equal((sources, boxes, plans),
             (assets.GeneralMoney.Total + assets.Benefits.Total - liabilities.OtherObligations.Total, assets.SavingsBoxes.Total,
-                liabilities.CreditCards.Total, liabilities.InstallmentPlans.Total));
+                liabilities.InstallmentPlans.Total));
         return result;
     }
 
@@ -495,6 +684,15 @@ public sealed class NetWorthEndpointsTests(SqlServerFixture database) : Planning
 
     private async Task RefundAsync(Guid card, Guid purchase) =>
         await AssertStatusAsync(await PostAsync($"{Cards}/{card}/purchases/{purchase}/refunds"), HttpStatusCode.Created);
+
+    /// <summary>Deixa o cartão com crédito: compra, paga a fatura e estorna a compra.</summary>
+    private async Task CreditAsync(Guid card, decimal amount)
+    {
+        var day = D(Clock.GetUtcNow().Year, Clock.GetUtcNow().Month, Clock.GetUtcNow().Day);
+        var purchase = await BuyAsync(card, amount, day);
+        await PayInvoiceAsync(card, amount);
+        await RefundAsync(card, purchase);
+    }
 
     /// <summary>Paga a fatura mais antiga que ainda deve.</summary>
     private async Task<Guid> PayInvoiceAsync(Guid card, decimal amount, DateOnly? date = null)

@@ -3,6 +3,8 @@ using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Infrastructure;
 using Microsoft.EntityFrameworkCore.Migrations;
 using PFM.API.ErrorHandling;
+using PFM.Domain.Accounts;
+using PFM.Domain.Categories;
 using PFM.Domain.Common;
 using PFM.Domain.NetWorth;
 using PFM.Infrastructure.Persistence;
@@ -18,7 +20,7 @@ public sealed class NetWorthPersistenceTests(SqlServerFixture database)
     private static readonly DateOnly May = new(2026, 5, 1);
     private static readonly DateOnly Today = new(2026, 6, 15);
     private static readonly DateTimeOffset Now = new(2026, 6, 15, 15, 0, 0, TimeSpan.Zero);
-    private static readonly NetWorthTotals Totals = new(100m, 20m, 30m, 40m, 5m, 1m);
+    private static readonly NetWorthTotals Totals = new(100m, 20m, 30m, 7m, 40m, 5m, 1m);
     private static readonly NetWorthTotals Changed = Totals with { GeneralMoney = 90m };
 
     private static NetWorthSnapshot Take(Guid userId) => NetWorthSnapshot.Take(userId, May, Totals, Today, Now);
@@ -155,6 +157,45 @@ public sealed class NetWorthPersistenceTests(SqlServerFixture database)
         {
             await admin.Database.EnsureDeletedAsync();
         }
+    }
+
+    /// <summary>
+    /// Deadlock de verdade: a gravação já travou a fonte e espera a leitura das categorias; a leitura vai atrás da fonte. O SQL
+    /// Server desfaz a leitura, que recomeça e vê a gravação inteira, e quem gravava não percebe nada.
+    /// </summary>
+    [Fact]
+    public async Task LeituraConsistente_EmDeadlock_RecomecaSozinha_ENaoDerrubaAGravacao()
+    {
+        var userId = await database.CreateUserAsync();
+        await database.SaveAsync(userId, FinancialSource.Create(userId, "Banco", FinancialSourceType.BankAccount, Now));
+        await using var writer = database.CreateContext(userId);
+        await using var reader = database.CreateContext(userId);
+        await using var transaction = await writer.Database.BeginTransactionAsync();
+        (await writer.FinancialSources.SingleAsync()).Rename("Banco novo");
+        await writer.SaveChangesAsync();
+
+        var attempts = 0;
+        var writing = Task.CompletedTask;
+        var (names, categories) = await reader.ReadConsistentlyAsync(async token =>
+        {
+            attempts++;
+            var before = await reader.Categories.CountAsync(c => c.UserId == userId, token);
+            if (attempts == 1)
+            {
+                writer.Add(Category.Create(userId, "Comida", CategoryKind.Expense, Now));
+                writing = Task.Run(async () =>
+                {
+                    await writer.SaveChangesAsync();
+                    await transaction.CommitAsync();
+                }, token);
+                await Task.Delay(500, token); // a gravação chega à categoria e fica esperando
+            }
+
+            return (await reader.FinancialSources.AsNoTracking().Select(s => s.Name).ToListAsync(token), before);
+        });
+        await writing;
+
+        Assert.Equal((2, "Banco novo", 1), (attempts, Assert.Single(names), categories));
     }
 
     // ---------- Apoio ----------

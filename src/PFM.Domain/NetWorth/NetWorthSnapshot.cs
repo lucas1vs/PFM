@@ -16,6 +16,8 @@ public abstract class NetWorthRecord : Entity, IUserOwned
 
     public decimal SavingsBoxes { get; private set; }
 
+    public decimal CardCredits { get; private set; }
+
     public decimal TotalAssets { get; private set; }
 
     public decimal CreditCards { get; private set; }
@@ -40,6 +42,7 @@ public abstract class NetWorthRecord : Entity, IUserOwned
         GeneralMoney = totals.GeneralMoney;
         Benefits = totals.Benefits;
         SavingsBoxes = totals.SavingsBoxes;
+        CardCredits = totals.CardCredits;
         TotalAssets = totals.TotalAssets;
         CreditCards = totals.CreditCards;
         InstallmentPlans = totals.InstallmentPlans;
@@ -48,7 +51,7 @@ public abstract class NetWorthRecord : Entity, IUserOwned
         NetWorth = totals.NetWorth;
     }
 
-    public NetWorthTotals Totals() => new(GeneralMoney, Benefits, SavingsBoxes, CreditCards, InstallmentPlans, OtherObligations);
+    public NetWorthTotals Totals() => new(GeneralMoney, Benefits, SavingsBoxes, CardCredits, CreditCards, InstallmentPlans, OtherObligations);
 }
 
 /// <summary>

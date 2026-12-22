@@ -11,8 +11,8 @@ public sealed record NetWorthItem(Guid Id, string Name, decimal Amount, Financia
 /// <item><b>Fonte com saldo positivo</b> é ativo: caixinha, benefício (VR, VA e VT) ou dinheiro de uso geral. Depósito em
 /// caixinha é transferência, então o dinheiro já saiu da conta e não conta duas vezes.</item>
 /// <item><b>Fonte com saldo negativo</b> é uma dívida (como o cheque especial): entra em outras obrigações.</item>
-/// <item><b>Cartão:</b> o que ainda se deve nele, com as parcelas futuras. Crédito a favor do usuário não é dinheiro
-/// disponível: fica à parte (<see cref="CardCredits"/>), não abate a dívida de outro cartão e não entra no total.</item>
+/// <item><b>Cartão:</b> o que ainda se deve nele, com as parcelas futuras. Crédito a favor do usuário é ativo, num grupo
+/// próprio (<see cref="CardCredits"/>): não se mistura com o dinheiro das fontes nem abate a dívida de outro cartão.</item>
 /// <item><b>Compromisso:</b> as parcelas em aberto.</item>
 /// </list>
 /// </summary>
@@ -35,7 +35,8 @@ public sealed class NetWorthSheet
         OtherObligations = Negated(balances);
         CardCredits = Negated(debts);
         Totals = new NetWorthTotals(
-            Sum(GeneralMoney), Sum(Benefits), Sum(SavingsBoxes), Sum(CreditCards), Sum(InstallmentPlans), Sum(OtherObligations));
+            Sum(GeneralMoney), Sum(Benefits), Sum(SavingsBoxes), Sum(CardCredits),
+            Sum(CreditCards), Sum(InstallmentPlans), Sum(OtherObligations));
     }
 
     private enum AssetGroup
@@ -57,7 +58,7 @@ public sealed class NetWorthSheet
 
     public IReadOnlyList<NetWorthItem> OtherObligations { get; }
 
-    /// <summary>Cartões com crédito a favor do usuário. Só informa: não entra nos totais.</summary>
+    /// <summary>Cartões com crédito a favor do usuário. Um cartão está aqui ou em <see cref="CreditCards"/>, nunca nos dois.</summary>
     public IReadOnlyList<NetWorthItem> CardCredits { get; }
 
     public NetWorthTotals Totals { get; }

@@ -382,17 +382,19 @@ Quanto o usuário tem, quanto deve e a evolução mês a mês. Prefixo: `/api/v1
 | `assets.generalMoney` | saldo das contas, do dinheiro em carteira e das outras fontes |
 | `assets.benefits` | VR, VA e VT, à parte porque não são dinheiro livre |
 | `assets.savingsBoxes` | saldo das caixinhas; o depósito já saiu da conta, então nada conta duas vezes |
+| `assets.cardCredits` | crédito a favor em cada cartão, como o de uma compra estornada depois de paga; à parte porque não é saldo bancário |
 | `liabilities.creditCards` | tudo o que ainda se deve em cada cartão, inclusive as parcelas das próximas faturas (o `usedLimit` do cartão) |
 | `liabilities.installmentPlans` | parcelas em aberto dos parcelamentos fora do cartão (o `remaining` de cada compromisso) |
 | `liabilities.otherObligations` | fontes com saldo negativo, como o cheque especial |
 
 - **Só o confirmado conta.** Previstos, orçamento e recorrências não entram. Fontes e cartões arquivados continuam contando.
 - **Pagar fatura ou parcela não muda o patrimônio:** o dinheiro e a dívida descem juntos. O que muda é a compra no cartão, na data dela, ou o cadastro do parcelamento.
-- **Crédito no cartão** (compra estornada depois de paga) aparece em `cardCredits`, só para informar: não é dinheiro disponível, não soma nos ativos nem abate a dívida de outro cartão.
+- **Crédito no cartão é ativo**, identificado por cartão: o cartão está nos ativos ou nos passivos, nunca nos dois, e o crédito de um não abate a dívida de outro. Uma compra nova consome primeiro o crédito do próprio cartão.
 - **Registro mensal** é uma fotografia do último dia do mês, criada só por ação do usuário. Mês atual ou futuro dá `422`, e mês sem nada registrado até o fim dele também: nenhum valor é inventado.
 - **Mês passado registrado depois** usa as datas: lançamentos, compras e estornos pela data deles; cancelamento e mudança de valor de parcela, pelo dia em que foram feitos. O parcelamento conta desde o cadastro ou o primeiro vencimento, o que vier antes.
 - **Lançamento retroativo não altera o registro.** A correção é explícita e numerada: `values` passa a ser o recalculado, `original` nunca muda, e `corrections` guarda todas, com data e motivo.
 - **Concorrência:** de dois registros simultâneos do mesmo mês, um é gravado e os dois respondem com ele. De duas correções simultâneas, a segunda dá `409`.
+- **Leitura consistente:** o registro e a correção leem todos os grupos numa transação `Serializable`, só de leitura e curta. Um pagamento gravado no meio entra inteiro ou não entra; quem grava nos mesmos dados espera a leitura terminar, e num deadlock a leitura recomeça (até 3 tentativas). A consulta da situação de hoje não grava nada e fica fora disso, para não segurar lançamentos.
 - **No banco:** tabelas `NetWorthSnapshots` (uma linha por usuário e mês) e `NetWorthCorrections`. Checks garantem que os totais são a soma dos grupos, e o `SaveChanges` recusa alterar ou apagar o histórico. Desfazer a migration com algum registro para com erro, sem mudar nada.
 
 ## Requisitos pendentes (obrigatórios)

@@ -6,7 +6,7 @@ using Microsoft.EntityFrameworkCore.Migrations;
 namespace PFM.Infrastructure.Persistence.Migrations;
 
 /// <inheritdoc />
-public partial class _20261222213255_AddNetWorthSnapshots : Migration
+public partial class _20261222215210_AddNetWorthSnapshots : Migration
 {
     /// <inheritdoc />
     protected override void Up(MigrationBuilder migrationBuilder)
@@ -24,6 +24,7 @@ public partial class _20261222213255_AddNetWorthSnapshots : Migration
                 GeneralMoney = table.Column<decimal>(type: "decimal(18,2)", precision: 18, scale: 2, nullable: false),
                 Benefits = table.Column<decimal>(type: "decimal(18,2)", precision: 18, scale: 2, nullable: false),
                 SavingsBoxes = table.Column<decimal>(type: "decimal(18,2)", precision: 18, scale: 2, nullable: false),
+                CardCredits = table.Column<decimal>(type: "decimal(18,2)", precision: 18, scale: 2, nullable: false),
                 TotalAssets = table.Column<decimal>(type: "decimal(18,2)", precision: 18, scale: 2, nullable: false),
                 CreditCards = table.Column<decimal>(type: "decimal(18,2)", precision: 18, scale: 2, nullable: false),
                 InstallmentPlans = table.Column<decimal>(type: "decimal(18,2)", precision: 18, scale: 2, nullable: false),
@@ -36,7 +37,7 @@ public partial class _20261222213255_AddNetWorthSnapshots : Migration
                 table.PrimaryKey("PK_NetWorthSnapshots", x => x.Id);
                 table.UniqueConstraint("AK_NetWorthSnapshots_UserId_Id", x => new { x.UserId, x.Id });
                 table.CheckConstraint("CK_NetWorthSnapshots_Month", "DAY([Month]) = 1");
-                table.CheckConstraint("CK_NetWorthSnapshots_Totals", "[GeneralMoney] >= 0 AND [Benefits] >= 0 AND [SavingsBoxes] >= 0 AND [CreditCards] >= 0 AND [InstallmentPlans] >= 0 AND [OtherObligations] >= 0 AND [TotalAssets] = [GeneralMoney] + [Benefits] + [SavingsBoxes] AND [TotalLiabilities] = [CreditCards] + [InstallmentPlans] + [OtherObligations] AND [NetWorth] = [TotalAssets] - [TotalLiabilities]");
+                table.CheckConstraint("CK_NetWorthSnapshots_Totals", "[GeneralMoney] >= 0 AND [Benefits] >= 0 AND [SavingsBoxes] >= 0 AND [CardCredits] >= 0 AND [CreditCards] >= 0 AND [InstallmentPlans] >= 0 AND [OtherObligations] >= 0 AND [TotalAssets] = [GeneralMoney] + [Benefits] + [SavingsBoxes] + [CardCredits] AND [TotalLiabilities] = [CreditCards] + [InstallmentPlans] + [OtherObligations] AND [NetWorth] = [TotalAssets] - [TotalLiabilities]");
                 table.ForeignKey(
                     name: "FK_NetWorthSnapshots_AspNetUsers_UserId",
                     column: x => x.UserId,
@@ -58,6 +59,7 @@ public partial class _20261222213255_AddNetWorthSnapshots : Migration
                 GeneralMoney = table.Column<decimal>(type: "decimal(18,2)", precision: 18, scale: 2, nullable: false),
                 Benefits = table.Column<decimal>(type: "decimal(18,2)", precision: 18, scale: 2, nullable: false),
                 SavingsBoxes = table.Column<decimal>(type: "decimal(18,2)", precision: 18, scale: 2, nullable: false),
+                CardCredits = table.Column<decimal>(type: "decimal(18,2)", precision: 18, scale: 2, nullable: false),
                 TotalAssets = table.Column<decimal>(type: "decimal(18,2)", precision: 18, scale: 2, nullable: false),
                 CreditCards = table.Column<decimal>(type: "decimal(18,2)", precision: 18, scale: 2, nullable: false),
                 InstallmentPlans = table.Column<decimal>(type: "decimal(18,2)", precision: 18, scale: 2, nullable: false),
@@ -69,7 +71,7 @@ public partial class _20261222213255_AddNetWorthSnapshots : Migration
             {
                 table.PrimaryKey("PK_NetWorthCorrections", x => x.Id);
                 table.CheckConstraint("CK_NetWorthCorrections_Number", "[Number] >= 1");
-                table.CheckConstraint("CK_NetWorthCorrections_Totals", "[GeneralMoney] >= 0 AND [Benefits] >= 0 AND [SavingsBoxes] >= 0 AND [CreditCards] >= 0 AND [InstallmentPlans] >= 0 AND [OtherObligations] >= 0 AND [TotalAssets] = [GeneralMoney] + [Benefits] + [SavingsBoxes] AND [TotalLiabilities] = [CreditCards] + [InstallmentPlans] + [OtherObligations] AND [NetWorth] = [TotalAssets] - [TotalLiabilities]");
+                table.CheckConstraint("CK_NetWorthCorrections_Totals", "[GeneralMoney] >= 0 AND [Benefits] >= 0 AND [SavingsBoxes] >= 0 AND [CardCredits] >= 0 AND [CreditCards] >= 0 AND [InstallmentPlans] >= 0 AND [OtherObligations] >= 0 AND [TotalAssets] = [GeneralMoney] + [Benefits] + [SavingsBoxes] + [CardCredits] AND [TotalLiabilities] = [CreditCards] + [InstallmentPlans] + [OtherObligations] AND [NetWorth] = [TotalAssets] - [TotalLiabilities]");
                 table.ForeignKey(
                     name: "FK_NetWorthCorrections_AspNetUsers_UserId",
                     column: x => x.UserId,

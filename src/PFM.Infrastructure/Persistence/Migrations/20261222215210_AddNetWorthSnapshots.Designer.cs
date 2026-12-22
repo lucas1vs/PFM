@@ -12,8 +12,8 @@ using PFM.Infrastructure.Persistence;
 namespace PFM.Infrastructure.Persistence.Migrations;
 
 [DbContext(typeof(AppDbContext))]
-[Migration("20261222213255_AddNetWorthSnapshots")]
-partial class _20261222213255_AddNetWorthSnapshots
+[Migration("20261222215210_AddNetWorthSnapshots")]
+partial class _20261222215210_AddNetWorthSnapshots
 {
     /// <inheritdoc />
     protected override void BuildTargetModel(ModelBuilder modelBuilder)
@@ -890,6 +890,10 @@ partial class _20261222213255_AddNetWorthSnapshots
                     .HasPrecision(18, 2)
                     .HasColumnType("decimal(18,2)");
 
+                b.Property<decimal>("CardCredits")
+                    .HasPrecision(18, 2)
+                    .HasColumnType("decimal(18,2)");
+
                 b.Property<DateTimeOffset>("CreatedAt")
                     .HasColumnType("datetimeoffset");
 
@@ -950,7 +954,7 @@ partial class _20261222213255_AddNetWorthSnapshots
                     {
                         t.HasCheckConstraint("CK_NetWorthCorrections_Number", "[Number] >= 1");
 
-                        t.HasCheckConstraint("CK_NetWorthCorrections_Totals", "[GeneralMoney] >= 0 AND [Benefits] >= 0 AND [SavingsBoxes] >= 0 AND [CreditCards] >= 0 AND [InstallmentPlans] >= 0 AND [OtherObligations] >= 0 AND [TotalAssets] = [GeneralMoney] + [Benefits] + [SavingsBoxes] AND [TotalLiabilities] = [CreditCards] + [InstallmentPlans] + [OtherObligations] AND [NetWorth] = [TotalAssets] - [TotalLiabilities]");
+                        t.HasCheckConstraint("CK_NetWorthCorrections_Totals", "[GeneralMoney] >= 0 AND [Benefits] >= 0 AND [SavingsBoxes] >= 0 AND [CardCredits] >= 0 AND [CreditCards] >= 0 AND [InstallmentPlans] >= 0 AND [OtherObligations] >= 0 AND [TotalAssets] = [GeneralMoney] + [Benefits] + [SavingsBoxes] + [CardCredits] AND [TotalLiabilities] = [CreditCards] + [InstallmentPlans] + [OtherObligations] AND [NetWorth] = [TotalAssets] - [TotalLiabilities]");
                     });
             });
 
@@ -960,6 +964,10 @@ partial class _20261222213255_AddNetWorthSnapshots
                     .HasColumnType("uniqueidentifier");
 
                 b.Property<decimal>("Benefits")
+                    .HasPrecision(18, 2)
+                    .HasColumnType("decimal(18,2)");
+
+                b.Property<decimal>("CardCredits")
                     .HasPrecision(18, 2)
                     .HasColumnType("decimal(18,2)");
 
@@ -1022,7 +1030,7 @@ partial class _20261222213255_AddNetWorthSnapshots
                     {
                         t.HasCheckConstraint("CK_NetWorthSnapshots_Month", "DAY([Month]) = 1");
 
-                        t.HasCheckConstraint("CK_NetWorthSnapshots_Totals", "[GeneralMoney] >= 0 AND [Benefits] >= 0 AND [SavingsBoxes] >= 0 AND [CreditCards] >= 0 AND [InstallmentPlans] >= 0 AND [OtherObligations] >= 0 AND [TotalAssets] = [GeneralMoney] + [Benefits] + [SavingsBoxes] AND [TotalLiabilities] = [CreditCards] + [InstallmentPlans] + [OtherObligations] AND [NetWorth] = [TotalAssets] - [TotalLiabilities]");
+                        t.HasCheckConstraint("CK_NetWorthSnapshots_Totals", "[GeneralMoney] >= 0 AND [Benefits] >= 0 AND [SavingsBoxes] >= 0 AND [CardCredits] >= 0 AND [CreditCards] >= 0 AND [InstallmentPlans] >= 0 AND [OtherObligations] >= 0 AND [TotalAssets] = [GeneralMoney] + [Benefits] + [SavingsBoxes] + [CardCredits] AND [TotalLiabilities] = [CreditCards] + [InstallmentPlans] + [OtherObligations] AND [NetWorth] = [TotalAssets] - [TotalLiabilities]");
                     });
             });
 

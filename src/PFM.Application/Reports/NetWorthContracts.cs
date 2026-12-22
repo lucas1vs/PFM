@@ -10,11 +10,8 @@ public sealed record CreateNetWorthSnapshotRequest(string? Month);
 
 public sealed record CorrectNetWorthSnapshotRequest(string? Reason);
 
-/// <summary>
-/// Patrimônio na data. <c>CardCredits</c> é crédito a favor do usuário em cartões: só informa, não entra nos totais.
-/// </summary>
-public sealed record NetWorthResponse(
-    DateOnly ReferenceDate, decimal NetWorth, NetWorthAssets Assets, NetWorthLiabilities Liabilities, NetWorthGroup CardCredits)
+/// <summary>Patrimônio na data.</summary>
+public sealed record NetWorthResponse(DateOnly ReferenceDate, decimal NetWorth, NetWorthAssets Assets, NetWorthLiabilities Liabilities)
 {
     internal static NetWorthResponse From(DateOnly date, NetWorthSheet sheet)
     {
@@ -26,17 +23,19 @@ public sealed record NetWorthResponse(
                 totals.TotalAssets,
                 new NetWorthGroup(totals.GeneralMoney, sheet.GeneralMoney),
                 new NetWorthGroup(totals.Benefits, sheet.Benefits),
-                new NetWorthGroup(totals.SavingsBoxes, sheet.SavingsBoxes)),
+                new NetWorthGroup(totals.SavingsBoxes, sheet.SavingsBoxes),
+                new NetWorthGroup(totals.CardCredits, sheet.CardCredits)),
             new NetWorthLiabilities(
                 totals.TotalLiabilities,
                 new NetWorthGroup(totals.CreditCards, sheet.CreditCards),
                 new NetWorthGroup(totals.InstallmentPlans, sheet.InstallmentPlans),
-                new NetWorthGroup(totals.OtherObligations, sheet.OtherObligations)),
-            new NetWorthGroup(sheet.CardCredits.Sum(c => c.Amount), sheet.CardCredits));
+                new NetWorthGroup(totals.OtherObligations, sheet.OtherObligations)));
     }
 }
 
-public sealed record NetWorthAssets(decimal Total, NetWorthGroup GeneralMoney, NetWorthGroup Benefits, NetWorthGroup SavingsBoxes);
+/// <summary><c>CardCredits</c>: crédito a favor do usuário, cartão a cartão.</summary>
+public sealed record NetWorthAssets(
+    decimal Total, NetWorthGroup GeneralMoney, NetWorthGroup Benefits, NetWorthGroup SavingsBoxes, NetWorthGroup CardCredits);
 
 /// <summary><c>OtherObligations</c>: fontes com saldo negativo.</summary>
 public sealed record NetWorthLiabilities(decimal Total, NetWorthGroup CreditCards, NetWorthGroup InstallmentPlans, NetWorthGroup OtherObligations);
@@ -46,12 +45,12 @@ public sealed record NetWorthGroup(decimal Total, IReadOnlyList<NetWorthItem> It
 
 /// <summary>Totais gravados de um mês.</summary>
 public sealed record NetWorthValues(
-    decimal GeneralMoney, decimal Benefits, decimal SavingsBoxes, decimal TotalAssets,
+    decimal GeneralMoney, decimal Benefits, decimal SavingsBoxes, decimal CardCredits, decimal TotalAssets,
     decimal CreditCards, decimal InstallmentPlans, decimal OtherObligations, decimal TotalLiabilities,
     decimal NetWorth)
 {
     internal static NetWorthValues From(NetWorthRecord record) => new(
-        record.GeneralMoney, record.Benefits, record.SavingsBoxes, record.TotalAssets,
+        record.GeneralMoney, record.Benefits, record.SavingsBoxes, record.CardCredits, record.TotalAssets,
         record.CreditCards, record.InstallmentPlans, record.OtherObligations, record.TotalLiabilities,
         record.NetWorth);
 }
