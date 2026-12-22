@@ -10,6 +10,7 @@ using PFM.Domain.Categories;
 using PFM.Domain.Common;
 using PFM.Domain.CreditCards;
 using PFM.Domain.InstallmentPlans;
+using PFM.Domain.NetWorth;
 using PFM.Domain.Recurrences;
 using PFM.Domain.SavingsBoxes;
 using PFM.Domain.Transactions;
@@ -77,6 +78,10 @@ public sealed class AppDbContext(DbContextOptions<AppDbContext> options, ICurren
 
     public DbSet<BudgetClosureItem> BudgetClosureItems => Set<BudgetClosureItem>();
 
+    public DbSet<NetWorthSnapshot> NetWorthSnapshots => Set<NetWorthSnapshot>();
+
+    public DbSet<NetWorthCorrection> NetWorthCorrections => Set<NetWorthCorrection>();
+
     /// <summary>
     /// Lido pelo EF Core a cada consulta (parametrizado por instância do contexto).
     /// Sem usuário autenticado vale null.
@@ -126,6 +131,7 @@ public sealed class AppDbContext(DbContextOptions<AppDbContext> options, ICurren
         EnsureInstallmentPlansAreConsistent();
         EnsureSavingsBoxesAreConsistent();
         EnsureBudgetHistoryIsPreserved();
+        EnsureNetWorthHistoryIsPreserved();
         var categoryIds = TransactionCategoryIdsToCheck();
         EnsureTransactionCategoriesAreVisible(categoryIds, categoryIds.Count == 0 ? [] : VisibleCategoryIds(categoryIds).ToList());
         return base.SaveChanges(acceptAllChangesOnSuccess);
@@ -143,6 +149,7 @@ public sealed class AppDbContext(DbContextOptions<AppDbContext> options, ICurren
         EnsureInstallmentPlansAreConsistent();
         EnsureSavingsBoxesAreConsistent();
         EnsureBudgetHistoryIsPreserved();
+        EnsureNetWorthHistoryIsPreserved();
         var categoryIds = TransactionCategoryIdsToCheck();
         EnsureTransactionCategoriesAreVisible(categoryIds, categoryIds.Count == 0 ? [] : await VisibleCategoryIds(categoryIds).ToListAsync(cancellationToken));
         return await base.SaveChangesAsync(acceptAllChangesOnSuccess, cancellationToken);
@@ -359,6 +366,15 @@ public sealed class AppDbContext(DbContextOptions<AppDbContext> options, ICurren
                 || (e.State == EntityState.Modified && e.Property(b => b.Month).IsModified)))
         {
             throw new DomainException("O histórico de um orçamento não pode ser alterado nem apagado.");
+        }
+    }
+
+    /// <summary>O patrimônio registrado e as correções dele nunca mudam nem são apagados: corrigir cria outro registro.</summary>
+    private void EnsureNetWorthHistoryIsPreserved()
+    {
+        if (ChangesOutside<NetWorthSnapshot>(nameof(NetWorthSnapshot.CorrectionCount)) || ChangesOutside<NetWorthCorrection>())
+        {
+            throw new DomainException("O histórico do patrimônio não pode ser alterado nem apagado.");
         }
     }
 

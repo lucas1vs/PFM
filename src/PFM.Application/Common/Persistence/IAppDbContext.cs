@@ -4,6 +4,7 @@ using PFM.Domain.Budgets;
 using PFM.Domain.Categories;
 using PFM.Domain.CreditCards;
 using PFM.Domain.InstallmentPlans;
+using PFM.Domain.NetWorth;
 using PFM.Domain.Recurrences;
 using PFM.Domain.SavingsBoxes;
 using PFM.Domain.Transactions;
@@ -58,6 +59,10 @@ public interface IAppDbContext
     DbSet<BudgetClosure> BudgetClosures { get; }
 
     DbSet<BudgetClosureItem> BudgetClosureItems { get; }
+
+    DbSet<NetWorthSnapshot> NetWorthSnapshots { get; }
+
+    DbSet<NetWorthCorrection> NetWorthCorrections { get; }
 
     Task<int> SaveChangesAsync(CancellationToken cancellationToken = default);
 }

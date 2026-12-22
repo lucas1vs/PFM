@@ -1,0 +1,128 @@
+using FluentValidation;
+using Microsoft.EntityFrameworkCore;
+using PFM.Application.Common;
+using PFM.Application.Common.Errors;
+using PFM.Application.Common.Persistence;
+using PFM.Domain.NetWorth;
+
+namespace PFM.Application.Reports;
+
+/// <summary>
+/// Patrimônio líquido. A consulta calcula na hora e não grava nada; o histórico são os registros mensais, criados e
+/// corrigidos só por ação do usuário. Registro de outro usuário não aparece (404).
+/// </summary>
+public sealed class NetWorthService(
+    IAppDbContext db,
+    ICurrentUser currentUser,
+    TimeProvider timeProvider,
+    IValidator<NetWorthHistoryQuery> historyValidator,
+    IValidator<CorrectNetWorthSnapshotRequest> correctValidator)
+{
+    public const string NotFoundMessage = "Não há patrimônio registrado nesse mês.";
+
+    /// <summary>Situação de hoje.</summary>
+    public async Task<NetWorthResponse> GetAsync(CancellationToken cancellationToken = default)
+    {
+        var today = BrasiliaTime.Today(timeProvider);
+        return NetWorthResponse.From(today, (await NetWorthSheets.LoadAsync(db, today, cancellationToken)).Sheet);
+    }
+
+    /// <summary>Os registros do período, do mais antigo para o mais novo. Mês sem registro não aparece.</summary>
+    public async Task<IReadOnlyList<NetWorthSnapshotResponse>> HistoryAsync(NetWorthHistoryQuery query, CancellationToken cancellationToken = default)
+    {
+        await historyValidator.ValidateAndThrowAsync(query, cancellationToken);
+        return await ListAsync(ReportMonths.Parse(query.From!), ReportMonths.Parse(query.To!), cancellationToken);
+    }
+
+    public async Task<NetWorthSnapshotResponse> GetSnapshotAsync(string month, CancellationToken cancellationToken = default) =>
+        await FindAsync(ReportMonths.ParseOrThrow(month), cancellationToken) ?? throw new NotFoundException(NotFoundMessage);
+
+    /// <summary>
+    /// Registra o patrimônio do fim do mês. Repetir é seguro: se o mês já tem registro, devolve o que existe, sem
+    /// recalcular (<c>Created: false</c>).
+    /// </summary>
+    public async Task<(NetWorthSnapshotResponse Snapshot, bool Created)> GenerateAsync(
+        CreateNetWorthSnapshotRequest request, CancellationToken cancellationToken = default)
+    {
+        var month = ReportMonths.ParseOrThrow(request.Month);
+        if (await FindAsync(month, cancellationToken) is { } existing)
+        {
+            return (existing, false);
+        }
+
+        var userId = currentUser.UserId ?? throw new InvalidOperationException("Patrimônio sem usuário autenticado.");
+        var snapshot = NetWorthSnapshot.Take(
+            userId, month, await TotalsAsync(month, cancellationToken), BrasiliaTime.Today(timeProvider), timeProvider.GetUtcNow());
+        db.NetWorthSnapshots.Add(snapshot);
+        try
+        {
+            await db.SaveChangesAsync(cancellationToken);
+        }
+        catch (DbUpdateException)
+        {
+            // Outra requisição registrou o mesmo mês antes (índice único): vale a dela. Qualquer outro erro segue.
+            if (await FindAsync(month, cancellationToken) is { } winner)
+            {
+                return (winner, false);
+            }
+
+            throw;
+        }
+
+        return (NetWorthSnapshotResponse.From(snapshot, []), true);
+    }
+
+    /// <summary>
+    /// Recalcula o mês com os dados de agora e registra a diferença como correção. O registro original e as correções
+    /// anteriores ficam como estão. De duas correções simultâneas, a segunda dá 409.
+    /// </summary>
+    public async Task<NetWorthSnapshotResponse> CorrectAsync(
+        string month, CorrectNetWorthSnapshotRequest request, CancellationToken cancellationToken = default)
+    {
+        await correctValidator.ValidateAndThrowAsync(request, cancellationToken);
+
+        var first = ReportMonths.ParseOrThrow(month);
+        var snapshot = await db.NetWorthSnapshots.SingleOrDefaultAsync(s => s.Month == first, cancellationToken)
+            ?? throw new NotFoundException(NotFoundMessage);
+        var corrections = await db.NetWorthCorrections.AsNoTracking()
+            .Where(c => c.SnapshotId == snapshot.Id)
+            .OrderBy(c => c.Number)
+            .ToListAsync(cancellationToken);
+
+        // Sem dado nenhum até a data (tudo o que havia deixou de contar), o recalculado é zero.
+        var recalculated = await TotalsAsync(first, cancellationToken) ?? new NetWorthTotals(0m, 0m, 0m, 0m, 0m, 0m);
+        var inForce = corrections.Count > 0 ? corrections[^1].Totals() : snapshot.Totals();
+        var correction = snapshot.Correct(inForce, recalculated, request.Reason, timeProvider.GetUtcNow());
+
+        db.NetWorthCorrections.Add(correction);
+        await db.SaveChangesAsync(cancellationToken);
+        return NetWorthSnapshotResponse.From(snapshot, [.. corrections, correction]);
+    }
+
+    private async Task<NetWorthTotals?> TotalsAsync(DateOnly month, CancellationToken cancellationToken)
+    {
+        var (sheet, hasData) = await NetWorthSheets.LoadAsync(db, ReportMonths.LastDay(month), cancellationToken);
+        return hasData ? sheet.Totals : null;
+    }
+
+    private async Task<NetWorthSnapshotResponse?> FindAsync(DateOnly month, CancellationToken cancellationToken) =>
+        (await ListAsync(month, month, cancellationToken)).SingleOrDefault();
+
+    private async Task<List<NetWorthSnapshotResponse>> ListAsync(DateOnly from, DateOnly to, CancellationToken cancellationToken)
+    {
+        var snapshots = await db.NetWorthSnapshots.AsNoTracking()
+            .Where(s => s.Month >= from && s.Month <= to)
+            .OrderBy(s => s.Month)
+            .ToListAsync(cancellationToken);
+        if (snapshots.Count == 0)
+        {
+            return [];
+        }
+
+        var corrections = (await db.NetWorthCorrections.AsNoTracking()
+            .Where(c => db.NetWorthSnapshots.Any(s => s.Id == c.SnapshotId && s.Month >= from && s.Month <= to))
+            .OrderBy(c => c.Number)
+            .ToListAsync(cancellationToken)).ToLookup(c => c.SnapshotId);
+        return snapshots.Select(s => NetWorthSnapshotResponse.From(s, corrections[s.Id].ToList())).ToList();
+    }
+}

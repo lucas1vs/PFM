@@ -33,10 +33,10 @@ internal static class ReportPeriodRules
 
     /// <summary>
     /// Os dois meses juntos ou nenhum, no formato AAAA-MM, em ordem, sem passar do mês atual (só há despesa realizada
-    /// até hoje) e com no máximo <see cref="ExpenseHistoryQuery.MaxMonths"/> meses.
+    /// até hoje; sem <paramref name="timeProvider"/>, pode passar) e com no máximo <see cref="ExpenseHistoryQuery.MaxMonths"/> meses.
     /// </summary>
     public static void ValidPeriod<T>(
-        this AbstractValidator<T> validator, Func<T, (string? From, string? To)> period, string fromName, string toName, TimeProvider timeProvider) =>
+        this AbstractValidator<T> validator, Func<T, (string? From, string? To)> period, string fromName, string toName, TimeProvider? timeProvider) =>
         validator.RuleFor(q => q).Custom((query, context) =>
         {
             var (fromText, toText) = period(query);
@@ -70,7 +70,7 @@ internal static class ReportPeriodRules
             {
                 context.AddFailure(toName, "O mês final não pode ser anterior ao inicial.");
             }
-            else if (to > ReportMonths.Of(BrasiliaTime.Today(timeProvider)))
+            else if (timeProvider is not null && to > ReportMonths.Of(BrasiliaTime.Today(timeProvider)))
             {
                 context.AddFailure(toName, "O período não pode passar do mês atual.");
             }
