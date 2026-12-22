@@ -3,9 +3,11 @@ using Microsoft.EntityFrameworkCore;
 using PFM.Application.Common;
 using PFM.Application.Common.Errors;
 using PFM.Application.Common.Persistence;
+using PFM.Application.CreditCards;
 using PFM.Domain.Accounts;
 using PFM.Domain.Categories;
 using PFM.Domain.Common;
+using PFM.Domain.CreditCards;
 using PFM.Domain.Transactions;
 
 namespace PFM.Application.Transactions;
@@ -106,6 +108,22 @@ public sealed class TransactionService(
 
         db.Transactions.Add(transaction);
         return transaction;
+    }
+
+    /// <summary>
+    /// Prepara, sem gravar, o pagamento de uma fatura (ver <see cref="PrepareCreateAsync"/>). Quem chama já validou o
+    /// pedido, carregou o cartão no mesmo contexto e grava os dois juntos.
+    /// </summary>
+    internal async Task<Transaction> PrepareCardPaymentAsync(
+        CreditCard card, InvoiceAmounts invoice, PayCardInvoiceRequest request, CancellationToken cancellationToken)
+    {
+        var (today, now) = Clock();
+        var source = await SourceAsync(request.SourceId!.Value, cancellationToken);
+        var payment = Transaction.CreateCardPayment(card, invoice.Invoice, source, request.Amount!.Value, invoice.Remaining,
+            request.Date ?? today, request.Description, today, now);
+
+        db.Transactions.Add(payment);
+        return payment;
     }
 
     /// <summary>

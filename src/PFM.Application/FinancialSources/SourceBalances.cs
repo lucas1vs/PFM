@@ -6,8 +6,8 @@ namespace PFM.Application.FinancialSources;
 
 /// <summary>
 /// Saldo das fontes, somado no banco (o saldo não é armazenado). Mesma regra de
-/// <see cref="Transaction.BalanceEffectOn"/>: só confirmados; receita e ajuste somam na origem; despesa e
-/// transferência subtraem na origem; transferência soma no destino; o estorno (<c>ReversalOfId</c>) inverte o sinal.
+/// <see cref="Transaction.BalanceEffectOn"/>: só confirmados; receita e ajuste somam na origem; despesa,
+/// transferência e pagamento de fatura subtraem na origem; transferência soma no destino; o estorno (<c>ReversalOfId</c>) inverte o sinal.
 /// Lançamentos de outro usuário ficam de fora pelo filtro global.
 /// </summary>
 internal static class SourceBalances

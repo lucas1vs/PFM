@@ -17,4 +17,10 @@ public enum TransactionType
     /// fora dos relatórios de receita e despesa.
     /// </summary>
     Adjustment = 4,
+
+    /// <summary>
+    /// Pagamento de fatura de cartão: sai da fonte, sem categoria e fora das despesas (a despesa é a compra). Sempre
+    /// confirmado e ligado à fatura.
+    /// </summary>
+    CardPayment = 5,
 }

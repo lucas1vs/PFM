@@ -2,6 +2,7 @@ using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Metadata.Builders;
 using PFM.Domain.Accounts;
 using PFM.Domain.Categories;
+using PFM.Domain.CreditCards;
 using PFM.Domain.Transactions;
 using PFM.Infrastructure.Identity;
 
@@ -12,6 +13,7 @@ namespace PFM.Infrastructure.Persistence.Configurations;
 /// <list type="bullet">
 /// <item>Mesmo dono do lançamento e da fonte (e do destino): FK composta (UserId, SourceId) para a chave
 /// alternativa (UserId, Id) de FinancialSources. Um lançamento nunca aponta para a fonte de outro usuário.</item>
+/// <item>Mesmo dono do pagamento e da fatura: FK composta (UserId, CardInvoiceId).</item>
 /// <item>Formato de cada tipo (check constraints): valor, categoria e destino coerentes com o tipo e a situação.</item>
 /// <item>Cada lançamento estornado no máximo uma vez (índice único filtrado em ReversalOfId).</item>
 /// <item>Edição concorrente: <c>Version</c> (rowversion) como token de concorrência; a segunda gravação falha.</item>
@@ -26,18 +28,22 @@ internal sealed class TransactionConfiguration : IEntityTypeConfiguration<Transa
     {
         builder.ToTable("Transactions", table =>
         {
-            table.HasCheckConstraint("CK_Transactions_Type", "[Type] IN ('Income', 'Expense', 'Transfer', 'Adjustment')");
+            table.HasCheckConstraint("CK_Transactions_Type", "[Type] IN ('Income', 'Expense', 'Transfer', 'Adjustment', 'CardPayment')");
             table.HasCheckConstraint("CK_Transactions_Status", "[Status] IN ('Pending', 'Confirmed', 'Canceled')");
             table.HasCheckConstraint("CK_Transactions_Amount",
                 "([Type] = 'Adjustment' AND [Amount] <> 0) OR ([Type] <> 'Adjustment' AND [Amount] > 0)");
             table.HasCheckConstraint("CK_Transactions_Category",
-                "([Type] IN ('Income', 'Expense') AND [CategoryId] IS NOT NULL) OR ([Type] IN ('Transfer', 'Adjustment') AND [CategoryId] IS NULL)");
+                "([Type] IN ('Income', 'Expense') AND [CategoryId] IS NOT NULL) OR ([Type] IN ('Transfer', 'Adjustment', 'CardPayment') AND [CategoryId] IS NULL)");
             table.HasCheckConstraint("CK_Transactions_Destination",
                 "([Type] = 'Transfer' AND [DestinationSourceId] IS NOT NULL AND [DestinationSourceId] <> [SourceId]) OR ([Type] <> 'Transfer' AND [DestinationSourceId] IS NULL)");
             table.HasCheckConstraint("CK_Transactions_StatusDates",
                 "([Status] = 'Pending' AND [ConfirmedAt] IS NULL AND [CanceledAt] IS NULL) OR ([Status] = 'Confirmed' AND [ConfirmedAt] IS NOT NULL AND [CanceledAt] IS NULL) OR ([Status] = 'Canceled' AND [ConfirmedAt] IS NULL AND [CanceledAt] IS NOT NULL)");
             table.HasCheckConstraint("CK_Transactions_Reversal",
                 "([ReversalOfId] IS NULL OR ([Status] = 'Confirmed' AND [ReversedAt] IS NULL)) AND ([ReversedAt] IS NULL OR [Status] = 'Confirmed')");
+
+            // Todo pagamento de fatura tem fatura e é confirmado; nenhum outro lançamento tem fatura.
+            table.HasCheckConstraint("CK_Transactions_CardInvoice",
+                "([Type] = 'CardPayment' AND [CardInvoiceId] IS NOT NULL AND [Status] = 'Confirmed') OR ([Type] <> 'CardPayment' AND [CardInvoiceId] IS NULL)");
         });
 
         builder.HasKey(transaction => transaction.Id);
@@ -85,6 +91,16 @@ internal sealed class TransactionConfiguration : IEntityTypeConfiguration<Transa
             .WithOne()
             .HasForeignKey<Transaction>(transaction => transaction.ReversalOfId)
             .OnDelete(DeleteBehavior.Restrict);
+
+        builder.HasOne<CardInvoice>()
+            .WithMany()
+            .HasForeignKey(transaction => new { transaction.UserId, transaction.CardInvoiceId })
+            .HasPrincipalKey(invoice => new { invoice.UserId, invoice.Id })
+            .HasConstraintName("FK_Transactions_CardInvoices_UserId_CardInvoiceId")
+            .OnDelete(DeleteBehavior.Restrict);
+
+        builder.HasIndex(transaction => new { transaction.UserId, transaction.CardInvoiceId })
+            .HasFilter("[CardInvoiceId] IS NOT NULL");
 
         // Extrato e saldo: por usuário e data, e por fonte (origem e destino).
         builder.HasIndex(transaction => new { transaction.UserId, transaction.Date });

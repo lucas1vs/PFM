@@ -92,7 +92,7 @@ public sealed class DataAccessArchitectureTests
 
     /// <summary>
     /// Regras dos lançamentos num lugar só: fora do domínio, lançamento só é criado, editado, confirmado,
-    /// cancelado ou estornado pelo <c>TransactionService</c>. As recorrências usam os métodos <c>Prepare*</c> dele,
+    /// cancelado ou estornado pelo <c>TransactionService</c>. As recorrências e o pagamento de fatura usam os métodos <c>Prepare*</c> dele,
     /// nunca o domínio do lançamento direto (para não duplicar validação, carga de fonte e categoria).
     /// </summary>
     [Fact]
@@ -101,7 +101,7 @@ public sealed class DataAccessArchitectureTests
         string[] mutators =
         [
             nameof(Transaction.CreateIncomeOrExpense), nameof(Transaction.CreateTransfer),
-            nameof(Transaction.CreateAdjustment), nameof(Transaction.EditPending),
+            nameof(Transaction.CreateAdjustment), nameof(Transaction.CreateCardPayment), nameof(Transaction.EditPending),
             nameof(Transaction.Confirm), nameof(Transaction.Cancel),
             nameof(Transaction.Reverse), nameof(Transaction.Describe),
             nameof(Transaction.Recategorize),
@@ -122,6 +122,7 @@ public sealed class DataAccessArchitectureTests
         Assert.True(outside.Count == 0,
             "Lançamento alterado fora do TransactionService:\n" + string.Join("\n", outside.Select(c => $"{c.Source.Type}.{c.Source.Member} → {c.Name}")));
         Assert.Contains(callers, c => c.Name == nameof(Transaction.CreateIncomeOrExpense)); // controle positivo
+        Assert.Contains(callers, c => c.Name == nameof(Transaction.CreateCardPayment));
     }
 
     private static IEnumerable<Call> FindAll(string assemblyName) =>

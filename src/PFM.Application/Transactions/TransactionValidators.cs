@@ -10,7 +10,8 @@ internal sealed class CreateTransactionRequestValidator : AbstractValidator<Crea
         RuleFor(r => r.Type)
             .Cascade(CascadeMode.Stop)
             .NotNull().WithMessage("Tipo é obrigatório.")
-            .IsInEnum().WithMessage("Tipo inválido.");
+            .IsInEnum().WithMessage("Tipo inválido.")
+            .NotEqual(TransactionType.CardPayment).WithMessage("Pagamento de fatura é registrado na própria fatura do cartão.");
 
         RuleFor(r => r.Amount)
             .NotNull().WithMessage("Valor é obrigatório.")

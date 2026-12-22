@@ -16,7 +16,7 @@ partial class AppDbContextModelSnapshot : ModelSnapshot
     // If you encounter a merge conflict in the line below, it means you need to
     // discard one of the migration branches and recreate its migrations on top of
     // the other branch. See https://aka.ms/efcore-docs-migrations-conflicts for more info.
-    public override string LastMigrationId => "20261218171522_AddRecurrences";
+    public override string LastMigrationId => "20261222034100_AddCreditCards";
 
     protected override void BuildModel(ModelBuilder modelBuilder)
     {
@@ -290,6 +290,245 @@ partial class AppDbContextModelSnapshot : ModelSnapshot
                     });
             });
 
+        modelBuilder.Entity("PFM.Domain.CreditCards.CardInstallment", b =>
+            {
+                b.Property<Guid>("Id")
+                    .HasColumnType("uniqueidentifier");
+
+                b.Property<decimal>("Amount")
+                    .HasPrecision(18, 2)
+                    .HasColumnType("decimal(18,2)");
+
+                b.Property<Guid>("CardId")
+                    .HasColumnType("uniqueidentifier");
+
+                b.Property<DateTimeOffset>("CreatedAt")
+                    .HasColumnType("datetimeoffset");
+
+                b.Property<Guid>("InvoiceId")
+                    .HasColumnType("uniqueidentifier");
+
+                b.Property<int>("Number")
+                    .HasColumnType("int");
+
+                b.Property<Guid>("PurchaseId")
+                    .HasColumnType("uniqueidentifier");
+
+                b.Property<Guid>("UserId")
+                    .IsConcurrencyToken()
+                    .HasColumnType("uniqueidentifier");
+
+                b.HasKey("Id");
+
+                b.HasIndex("PurchaseId", "Number")
+                    .IsUnique();
+
+                b.HasIndex("UserId", "CardId", "InvoiceId");
+
+                b.HasIndex("UserId", "CardId", "PurchaseId");
+
+                b.ToTable("CardInstallments", t =>
+                    {
+                        t.HasCheckConstraint("CK_CardInstallments_Amount", "[Amount] > 0");
+
+                        t.HasCheckConstraint("CK_CardInstallments_Number", "[Number] BETWEEN 1 AND 48");
+                    });
+            });
+
+        modelBuilder.Entity("PFM.Domain.CreditCards.CardInvoice", b =>
+            {
+                b.Property<Guid>("Id")
+                    .HasColumnType("uniqueidentifier");
+
+                b.Property<Guid>("CardId")
+                    .HasColumnType("uniqueidentifier");
+
+                b.Property<DateOnly>("ClosingDate")
+                    .HasColumnType("date");
+
+                b.Property<DateTimeOffset>("CreatedAt")
+                    .HasColumnType("datetimeoffset");
+
+                b.Property<DateOnly>("CycleMonth")
+                    .HasColumnType("date");
+
+                b.Property<DateOnly>("DueDate")
+                    .HasColumnType("date");
+
+                b.Property<DateOnly>("StartDate")
+                    .HasColumnType("date");
+
+                b.Property<Guid>("UserId")
+                    .IsConcurrencyToken()
+                    .HasColumnType("uniqueidentifier");
+
+                b.HasKey("Id");
+
+                b.HasIndex("CardId", "CycleMonth")
+                    .IsUnique()
+                    .HasDatabaseName("IX_CardInvoices_CardId_CycleMonth");
+
+                b.ToTable("CardInvoices", t =>
+                    {
+                        t.HasCheckConstraint("CK_CardInvoices_CycleMonth", "DAY([CycleMonth]) = 1");
+
+                        t.HasCheckConstraint("CK_CardInvoices_Dates", "[StartDate] < [ClosingDate] AND [ClosingDate] <= [DueDate]");
+                    });
+            });
+
+        modelBuilder.Entity("PFM.Domain.CreditCards.CardPurchase", b =>
+            {
+                b.Property<Guid>("Id")
+                    .HasColumnType("uniqueidentifier");
+
+                b.Property<Guid>("CardId")
+                    .HasColumnType("uniqueidentifier");
+
+                b.Property<Guid>("CategoryId")
+                    .HasColumnType("uniqueidentifier");
+
+                b.Property<DateTimeOffset>("CreatedAt")
+                    .HasColumnType("datetimeoffset");
+
+                b.Property<DateOnly>("Date")
+                    .HasColumnType("date");
+
+                b.Property<string>("Description")
+                    .IsRequired()
+                    .HasMaxLength(200)
+                    .HasColumnType("nvarchar(200)");
+
+                b.Property<int>("InstallmentCount")
+                    .HasColumnType("int");
+
+                b.Property<decimal>("TotalAmount")
+                    .HasPrecision(18, 2)
+                    .HasColumnType("decimal(18,2)");
+
+                b.Property<Guid>("UserId")
+                    .IsConcurrencyToken()
+                    .HasColumnType("uniqueidentifier");
+
+                b.Property<byte[]>("Version")
+                    .IsConcurrencyToken()
+                    .ValueGeneratedOnAddOrUpdate()
+                    .HasColumnType("rowversion");
+
+                b.HasKey("Id");
+
+                b.HasIndex("CategoryId");
+
+                b.HasIndex("UserId", "Date");
+
+                b.HasIndex("UserId", "CardId", "Date");
+
+                b.ToTable("CardPurchases", t =>
+                    {
+                        t.HasCheckConstraint("CK_CardPurchases_InstallmentCount", "[InstallmentCount] BETWEEN 1 AND 48");
+
+                        t.HasCheckConstraint("CK_CardPurchases_TotalAmount", "[TotalAmount] > 0");
+                    });
+            });
+
+        modelBuilder.Entity("PFM.Domain.CreditCards.CardRefund", b =>
+            {
+                b.Property<Guid>("Id")
+                    .HasColumnType("uniqueidentifier");
+
+                b.Property<decimal>("Amount")
+                    .HasPrecision(18, 2)
+                    .HasColumnType("decimal(18,2)");
+
+                b.Property<Guid>("CardId")
+                    .HasColumnType("uniqueidentifier");
+
+                b.Property<DateTimeOffset>("CreatedAt")
+                    .HasColumnType("datetimeoffset");
+
+                b.Property<DateOnly>("Date")
+                    .HasColumnType("date");
+
+                b.Property<string>("Description")
+                    .HasMaxLength(200)
+                    .HasColumnType("nvarchar(200)");
+
+                b.Property<Guid>("InvoiceId")
+                    .HasColumnType("uniqueidentifier");
+
+                b.Property<Guid>("PurchaseId")
+                    .HasColumnType("uniqueidentifier");
+
+                b.Property<Guid>("UserId")
+                    .IsConcurrencyToken()
+                    .HasColumnType("uniqueidentifier");
+
+                b.HasKey("Id");
+
+                b.HasIndex("UserId", "Date");
+
+                b.HasIndex("UserId", "CardId", "InvoiceId");
+
+                b.HasIndex("UserId", "CardId", "PurchaseId");
+
+                b.ToTable("CardRefunds", t =>
+                    {
+                        t.HasCheckConstraint("CK_CardRefunds_Amount", "[Amount] > 0");
+                    });
+            });
+
+        modelBuilder.Entity("PFM.Domain.CreditCards.CreditCard", b =>
+            {
+                b.Property<Guid>("Id")
+                    .HasColumnType("uniqueidentifier");
+
+                b.Property<DateTimeOffset?>("ArchivedAt")
+                    .HasColumnType("datetimeoffset");
+
+                b.Property<int>("ClosingDay")
+                    .HasColumnType("int");
+
+                b.Property<DateTimeOffset>("CreatedAt")
+                    .HasColumnType("datetimeoffset");
+
+                b.Property<int>("DueDay")
+                    .HasColumnType("int");
+
+                b.Property<decimal>("Limit")
+                    .HasPrecision(18, 2)
+                    .HasColumnType("decimal(18,2)");
+
+                b.Property<string>("Name")
+                    .IsRequired()
+                    .HasMaxLength(100)
+                    .HasColumnType("nvarchar(100)")
+                    .UseCollation("Latin1_General_100_CI_AS");
+
+                b.Property<int>("OperationCount")
+                    .HasColumnType("int");
+
+                b.Property<Guid>("UserId")
+                    .IsConcurrencyToken()
+                    .HasColumnType("uniqueidentifier");
+
+                b.Property<byte[]>("Version")
+                    .IsConcurrencyToken()
+                    .ValueGeneratedOnAddOrUpdate()
+                    .HasColumnType("rowversion");
+
+                b.HasKey("Id");
+
+                b.HasIndex("UserId", "Name")
+                    .IsUnique()
+                    .HasFilter("[ArchivedAt] IS NULL");
+
+                b.ToTable("CreditCards", t =>
+                    {
+                        t.HasCheckConstraint("CK_CreditCards_Days", "[ClosingDay] BETWEEN 1 AND 31 AND [DueDay] BETWEEN 1 AND 31");
+
+                        t.HasCheckConstraint("CK_CreditCards_Limit", "[Limit] > 0");
+                    });
+            });
+
         modelBuilder.Entity("PFM.Domain.Recurrences.Recurrence", b =>
             {
                 b.Property<Guid>("Id")
@@ -428,6 +667,9 @@ partial class AppDbContextModelSnapshot : ModelSnapshot
                 b.Property<DateTimeOffset?>("CanceledAt")
                     .HasColumnType("datetimeoffset");
 
+                b.Property<Guid?>("CardInvoiceId")
+                    .HasColumnType("uniqueidentifier");
+
                 b.Property<Guid?>("CategoryId")
                     .HasColumnType("uniqueidentifier");
 
@@ -483,6 +725,9 @@ partial class AppDbContextModelSnapshot : ModelSnapshot
                     .IsUnique()
                     .HasFilter("[ReversalOfId] IS NOT NULL");
 
+                b.HasIndex("UserId", "CardInvoiceId")
+                    .HasFilter("[CardInvoiceId] IS NOT NULL");
+
                 b.HasIndex("UserId", "Date");
 
                 b.HasIndex("UserId", "DestinationSourceId", "Status")
@@ -494,7 +739,9 @@ partial class AppDbContextModelSnapshot : ModelSnapshot
                     {
                         t.HasCheckConstraint("CK_Transactions_Amount", "([Type] = 'Adjustment' AND [Amount] <> 0) OR ([Type] <> 'Adjustment' AND [Amount] > 0)");
 
-                        t.HasCheckConstraint("CK_Transactions_Category", "([Type] IN ('Income', 'Expense') AND [CategoryId] IS NOT NULL) OR ([Type] IN ('Transfer', 'Adjustment') AND [CategoryId] IS NULL)");
+                        t.HasCheckConstraint("CK_Transactions_CardInvoice", "([Type] = 'CardPayment' AND [CardInvoiceId] IS NOT NULL AND [Status] = 'Confirmed') OR ([Type] <> 'CardPayment' AND [CardInvoiceId] IS NULL)");
+
+                        t.HasCheckConstraint("CK_Transactions_Category", "([Type] IN ('Income', 'Expense') AND [CategoryId] IS NOT NULL) OR ([Type] IN ('Transfer', 'Adjustment', 'CardPayment') AND [CategoryId] IS NULL)");
 
                         t.HasCheckConstraint("CK_Transactions_Destination", "([Type] = 'Transfer' AND [DestinationSourceId] IS NOT NULL AND [DestinationSourceId] <> [SourceId]) OR ([Type] <> 'Transfer' AND [DestinationSourceId] IS NULL)");
 
@@ -504,7 +751,7 @@ partial class AppDbContextModelSnapshot : ModelSnapshot
 
                         t.HasCheckConstraint("CK_Transactions_StatusDates", "([Status] = 'Pending' AND [ConfirmedAt] IS NULL AND [CanceledAt] IS NULL) OR ([Status] = 'Confirmed' AND [ConfirmedAt] IS NOT NULL AND [CanceledAt] IS NULL) OR ([Status] = 'Canceled' AND [ConfirmedAt] IS NULL AND [CanceledAt] IS NOT NULL)");
 
-                        t.HasCheckConstraint("CK_Transactions_Type", "[Type] IN ('Income', 'Expense', 'Transfer', 'Adjustment')");
+                        t.HasCheckConstraint("CK_Transactions_Type", "[Type] IN ('Income', 'Expense', 'Transfer', 'Adjustment', 'CardPayment')");
                     });
             });
 
@@ -652,6 +899,105 @@ partial class AppDbContextModelSnapshot : ModelSnapshot
                     .OnDelete(DeleteBehavior.Restrict);
             });
 
+        modelBuilder.Entity("PFM.Domain.CreditCards.CardInstallment", b =>
+            {
+                b.HasOne("PFM.Infrastructure.Identity.AppUser", null)
+                    .WithMany()
+                    .HasForeignKey("UserId")
+                    .OnDelete(DeleteBehavior.Restrict)
+                    .IsRequired();
+
+                b.HasOne("PFM.Domain.CreditCards.CardInvoice", null)
+                    .WithMany()
+                    .HasForeignKey("UserId", "CardId", "InvoiceId")
+                    .HasPrincipalKey("UserId", "CardId", "Id")
+                    .OnDelete(DeleteBehavior.Restrict)
+                    .IsRequired()
+                    .HasConstraintName("FK_CardInstallments_CardInvoices_UserId_CardId_InvoiceId");
+
+                b.HasOne("PFM.Domain.CreditCards.CardPurchase", null)
+                    .WithMany()
+                    .HasForeignKey("UserId", "CardId", "PurchaseId")
+                    .HasPrincipalKey("UserId", "CardId", "Id")
+                    .OnDelete(DeleteBehavior.Restrict)
+                    .IsRequired()
+                    .HasConstraintName("FK_CardInstallments_CardPurchases_UserId_CardId_PurchaseId");
+            });
+
+        modelBuilder.Entity("PFM.Domain.CreditCards.CardInvoice", b =>
+            {
+                b.HasOne("PFM.Infrastructure.Identity.AppUser", null)
+                    .WithMany()
+                    .HasForeignKey("UserId")
+                    .OnDelete(DeleteBehavior.Restrict)
+                    .IsRequired();
+
+                b.HasOne("PFM.Domain.CreditCards.CreditCard", null)
+                    .WithMany()
+                    .HasForeignKey("UserId", "CardId")
+                    .HasPrincipalKey("UserId", "Id")
+                    .OnDelete(DeleteBehavior.Restrict)
+                    .IsRequired()
+                    .HasConstraintName("FK_CardInvoices_CreditCards_UserId_CardId");
+            });
+
+        modelBuilder.Entity("PFM.Domain.CreditCards.CardPurchase", b =>
+            {
+                b.HasOne("PFM.Domain.Categories.Category", null)
+                    .WithMany()
+                    .HasForeignKey("CategoryId")
+                    .OnDelete(DeleteBehavior.Restrict)
+                    .IsRequired();
+
+                b.HasOne("PFM.Infrastructure.Identity.AppUser", null)
+                    .WithMany()
+                    .HasForeignKey("UserId")
+                    .OnDelete(DeleteBehavior.Restrict)
+                    .IsRequired();
+
+                b.HasOne("PFM.Domain.CreditCards.CreditCard", null)
+                    .WithMany()
+                    .HasForeignKey("UserId", "CardId")
+                    .HasPrincipalKey("UserId", "Id")
+                    .OnDelete(DeleteBehavior.Restrict)
+                    .IsRequired()
+                    .HasConstraintName("FK_CardPurchases_CreditCards_UserId_CardId");
+            });
+
+        modelBuilder.Entity("PFM.Domain.CreditCards.CardRefund", b =>
+            {
+                b.HasOne("PFM.Infrastructure.Identity.AppUser", null)
+                    .WithMany()
+                    .HasForeignKey("UserId")
+                    .OnDelete(DeleteBehavior.Restrict)
+                    .IsRequired();
+
+                b.HasOne("PFM.Domain.CreditCards.CardInvoice", null)
+                    .WithMany()
+                    .HasForeignKey("UserId", "CardId", "InvoiceId")
+                    .HasPrincipalKey("UserId", "CardId", "Id")
+                    .OnDelete(DeleteBehavior.Restrict)
+                    .IsRequired()
+                    .HasConstraintName("FK_CardRefunds_CardInvoices_UserId_CardId_InvoiceId");
+
+                b.HasOne("PFM.Domain.CreditCards.CardPurchase", null)
+                    .WithMany()
+                    .HasForeignKey("UserId", "CardId", "PurchaseId")
+                    .HasPrincipalKey("UserId", "CardId", "Id")
+                    .OnDelete(DeleteBehavior.Restrict)
+                    .IsRequired()
+                    .HasConstraintName("FK_CardRefunds_CardPurchases_UserId_CardId_PurchaseId");
+            });
+
+        modelBuilder.Entity("PFM.Domain.CreditCards.CreditCard", b =>
+            {
+                b.HasOne("PFM.Infrastructure.Identity.AppUser", null)
+                    .WithMany()
+                    .HasForeignKey("UserId")
+                    .OnDelete(DeleteBehavior.Restrict)
+                    .IsRequired();
+            });
+
         modelBuilder.Entity("PFM.Domain.Recurrences.Recurrence", b =>
             {
                 b.HasOne("PFM.Domain.Categories.Category", null)
@@ -716,6 +1062,13 @@ partial class AppDbContextModelSnapshot : ModelSnapshot
                     .HasForeignKey("UserId")
                     .OnDelete(DeleteBehavior.Restrict)
                     .IsRequired();
+
+                b.HasOne("PFM.Domain.CreditCards.CardInvoice", null)
+                    .WithMany()
+                    .HasForeignKey("UserId", "CardInvoiceId")
+                    .HasPrincipalKey("UserId", "Id")
+                    .OnDelete(DeleteBehavior.Restrict)
+                    .HasConstraintName("FK_Transactions_CardInvoices_UserId_CardInvoiceId");
 
                 b.HasOne("PFM.Domain.Accounts.FinancialSource", null)
                     .WithMany()

@@ -9,15 +9,19 @@ namespace PFM.Application.Reports;
 /// <summary>
 /// Resumo mensal, só leitura: nada é gravado e nenhum saldo é armazenado.
 /// <para>
-/// Duas consultas, sem rastreamento: (1) a soma dos lançamentos do mês agrupada no SQL Server por categoria, tipo e
-/// situação; (2) as categorias visíveis ao usuário (dele e globais) para montar a árvore. O filtro global de
-/// isolamento vale nas duas: lançamentos e categorias de outro usuário nunca entram.
+/// Quatro consultas, sem rastreamento: (1) a soma dos lançamentos do mês agrupada no SQL Server por categoria, tipo e
+/// situação; (2) e (3) as somas das compras no cartão e dos estornos delas, por categoria; (4) as categorias visíveis ao usuário (dele e globais) para montar a árvore. O filtro global de
+/// isolamento vale em todas: lançamentos e categorias de outro usuário nunca entram.
 /// </para>
 /// <para>
 /// Estorno: é um lançamento próprio, confirmado, com o mesmo tipo e categoria do original e <c>ReversalOfId</c>
 /// preenchido. Entra com sinal invertido no mês da própria data (mesma regra de <see cref="Transaction.BalanceEffectOn"/>);
 /// o original fica no mês dele. Por isso um mês pode ter valor negativo numa categoria, ou no total, quando o
 /// estorno é de um lançamento de outro mês.
+/// </para>
+/// <para>
+/// Cartão: a compra é despesa confirmada, inteira, no mês dela (mesmo parcelada); o estorno da compra abate no mês
+/// dele. O pagamento da fatura é um <see cref="TransactionType.CardPayment"/> e nunca entra: o gasto já contou.
 /// </para>
 /// </summary>
 public sealed class MonthlySummaryService(IAppDbContext db, IValidator<MonthlySummaryQuery> validator)
@@ -46,6 +50,19 @@ public sealed class MonthlySummaryService(IAppDbContext db, IValidator<MonthlySu
                 g.Key.Status,
                 g.Sum(t => t.ReversalOfId == null ? t.Amount : -t.Amount)))
             .ToListAsync(cancellationToken);
+
+        movements.AddRange(await db.CardPurchases.AsNoTracking()
+            .Where(p => p.Date >= first && p.Date <= last)
+            .GroupBy(p => p.CategoryId)
+            .Select(g => new Movement(g.Key, TransactionType.Expense, TransactionStatus.Confirmed, g.Sum(p => p.TotalAmount)))
+            .ToListAsync(cancellationToken));
+
+        movements.AddRange(await db.CardRefunds.AsNoTracking()
+            .Where(r => r.Date >= first && r.Date <= last)
+            .Join(db.CardPurchases, r => r.PurchaseId, p => p.Id, (r, p) => new { p.CategoryId, r.Amount })
+            .GroupBy(x => x.CategoryId)
+            .Select(g => new Movement(g.Key, TransactionType.Expense, TransactionStatus.Confirmed, -g.Sum(x => x.Amount)))
+            .ToListAsync(cancellationToken));
 
         var categories = await db.Categories.AsNoTracking()
             .OrderBy(c => c.Name)

@@ -2,6 +2,7 @@ using Microsoft.EntityFrameworkCore;
 using PFM.API.ErrorHandling;
 using PFM.Domain.Accounts;
 using PFM.Domain.Categories;
+using PFM.Domain.CreditCards;
 using PFM.Infrastructure.Identity;
 
 namespace PFM.Tests.Infrastructure;
@@ -107,7 +108,7 @@ public sealed class UniqueViolationDetectionTests(SqlServerFixture database)
     {
         // Se um índice for renomeado (ou um novo for criado), o 409 não pode deixar de funcionar em silêncio.
         await using var context = database.CreateContext(currentUserId: null);
-        var modelIndexes = new[] { typeof(FinancialSource), typeof(Category) }
+        var modelIndexes = new[] { typeof(FinancialSource), typeof(Category), typeof(CreditCard) }
             .SelectMany(type => context.Model.FindEntityType(type)!.GetIndexes())
             .Where(index => index.IsUnique)
             .Select(index => index.GetDatabaseName()!)

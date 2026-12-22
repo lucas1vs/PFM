@@ -424,6 +424,17 @@ public sealed class MonthlySummaryEndpointsTests(SqlServerFixture database) : IA
         Assert.Contains("SUM(", aggregate, StringComparison.Ordinal);
         Assert.Contains("[UserId]", aggregate, StringComparison.Ordinal);
         Assert.DoesNotContain("[Description]", aggregate, StringComparison.Ordinal);
+
+        // Cartão: uma soma das compras e uma dos estornos, também agrupadas no banco e filtradas por usuário.
+        var cardSums = commands.Where(c => c.Contains("FROM [CardPurchases]", StringComparison.Ordinal)
+            || c.Contains("FROM [CardRefunds]", StringComparison.Ordinal)).ToList();
+        Assert.Equal(2, cardSums.Count);
+        Assert.All(cardSums, c =>
+        {
+            Assert.Contains("GROUP BY", c, StringComparison.Ordinal);
+            Assert.Contains("SUM(", c, StringComparison.Ordinal);
+            Assert.Contains("[UserId]", c, StringComparison.Ordinal);
+        });
         Assert.Contains("[UserId]", Assert.Single(categories), StringComparison.Ordinal);
         Assert.DoesNotContain(commands, c => c.Contains("INSERT", StringComparison.Ordinal)
             || c.Contains("UPDATE [", StringComparison.Ordinal) || c.Contains("DELETE", StringComparison.Ordinal));
