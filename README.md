@@ -47,7 +47,7 @@ tests/
   | operação não permitida sobre um registro visível (ex.: alterar categoria global) | `403` |
   | registro inexistente ou de outro usuário (inclusive dono forjado: `OwnershipViolationException` ou `DbUpdateConcurrencyException`) | `404`, sem revelar qual dos dois |
   | nome duplicado (checagem do caso de uso, ou erro 2601/2627 nos índices únicos de nome de `FinancialSources`, `Categories` e `CreditCards`) | `409` |
-  | edição simultânea de um registro com versão (`rowversion`: lançamentos, recorrências, cartões, parcelamentos, orçamentos e caixinhas), duas operações ao mesmo tempo no mesmo cartão (inclusive a criação da mesma fatura, índice `IX_CardInvoices_CardId_CycleMonth`), segundo estorno do mesmo lançamento (índice `IX_Transactions_ReversalOfId`) ou geração simultânea da mesma ocorrência (índices `IX_RecurrenceOccurrences_RecurrenceId_ScheduledDate` e `IX_RecurrenceOccurrences_TransactionId`) ou o mesmo mês de orçamento criado ou fechado duas vezes (índices `IX_Budgets_UserId_Month`, `IX_BudgetItems_BudgetId_CategoryId` e `IX_BudgetClosures_BudgetId`) | `409` |
+  | edição simultânea de um registro com versão (`rowversion`: lançamentos, recorrências, cartões, parcelamentos, orçamentos e caixinhas), duas operações ao mesmo tempo no mesmo cartão (inclusive a criação da mesma fatura, índice `IX_CardInvoices_CardId_CycleMonth`), segundo estorno do mesmo lançamento (índice `IX_Transactions_ReversalOfId`) ou geração simultânea da mesma ocorrência (índices `IX_RecurrenceOccurrences_RecurrenceId_ScheduledDate` e `IX_RecurrenceOccurrences_TransactionId`) ou o mesmo mês de orçamento criado ou fechado duas vezes (índices `IX_Budgets_UserId_Month`, `IX_BudgetItems_BudgetId_CategoryId` e `IX_BudgetClosures_BudgetId`) ou a mesma caixinha encerrada duas vezes (índice `IX_SavingsBoxClosures_SavingsBoxId`) | `409` |
   | regra de negócio (ex.: arquivar o que já está arquivado) | `422` com a mensagem da regra |
   | qualquer outro erro | `500` genérico com `traceId` |
 - Índice único de outras tabelas (ex.: e-mail em `AspNetUsers` num cadastro simultâneo) continua `500`: o `/register` nunca revela que um e-mail existe. A lista dos índices que viram `409` é conferida por teste contra o modelo do EF Core.
@@ -338,7 +338,8 @@ Dinheiro separado para uma reserva, um objetivo ou uma compra, com meta e prazo 
 | `POST /{id}/withdrawals` | `{ amount?, sourceId?, date?, description? }` → `201`; sem `amount`, retira tudo |
 | `POST /{id}/transfers` | `{ destinationBoxId, amount?, date?, description? }` → `201`; sem `amount`, transfere tudo |
 | `GET /{id}/movements?from=&to=&page=&pageSize=` | `200` paginado, do mais recente para o mais antigo; valor positivo entra, negativo sai |
-| `POST /{id}/close` | `200` |
+| `POST /{id}/close` · `POST /{id}/reopen` | `200` |
+| `GET /{id}/closures` | `200`, encerramentos do mais recente para o mais antigo, cada um com a data de reabertura |
 | `GET` · `POST /{id}/recurring-deposits` | lista, ou cria com `{ amount, sourceId?, frequency, startDate, endDate?, description? }` → `201` |
 
 | Operação | Receita ou despesa | Saldo da fonte | Saldo da caixinha | Fontes + caixinhas |
@@ -349,15 +350,18 @@ Dinheiro separado para uma reserva, um objetivo ou uma compra, com meta e prazo 
 | Saldo inicial vindo de uma fonte | não muda | desce | sobe | não muda |
 | Saldo inicial de fora das fontes | não muda | não muda | sobe | sobe: o dinheiro ainda não estava registrado |
 
-- **Independente ou integrada:** sem `linkedSourceId`, a fonte é escolhida (e obrigatória) em cada depósito e retirada. Com ele, só a fonte vinculada movimenta a caixinha, e o vínculo não muda. As duas transferem para outras caixinhas. Não há integração bancária.
+- **Independente ou integrada:** sem `linkedSourceId`, a fonte é escolhida (e obrigatória) em cada depósito e retirada. Com ele, só a fonte vinculada movimenta a caixinha, e ela precisa ser uma conta bancária ativa (`BankAccount`; outro tipo dá `422`), e o vínculo não muda. As duas transferem para outras caixinhas. Não há integração bancária.
 - **Saldo inicial** exige a origem, para o mesmo dinheiro não ser contado duas vezes: uma fonte (na integrada, a vinculada é o padrão) ou `initialBalanceOutsideSources: true`, para o que ainda não está em nenhuma fonte.
 - **Movimentos são lançamentos comuns:** uma transferência, ou um ajuste no saldo inicial de fora. Aparecem em `/transactions`, e o estorno é o de lá (`POST /transactions/{id}/reverse`).
 - **O saldo nunca fica negativo, em nenhum dia:** retirada, transferência ou estorno que deixaria negativo o dia dela, ou um seguinte, dá `422`.
-- **Encerrar** é definitivo e exige saldo zero, nenhum depósito previsto e nenhuma recorrência em vigor. O histórico continua disponível, o nome fica livre, e nada mais movimenta a caixinha, nem estorno.
+- **Encerrar** exige saldo zero, nenhum depósito previsto e nenhuma recorrência em vigor. O histórico continua disponível, o nome fica livre, e nada movimenta a caixinha enquanto ela estiver encerrada.
+- **Reabrir** só muda a situação: não cria lançamento nem altera o saldo. O encerramento desfeito fica em `closures`, com as duas datas. Aberta dá `422`; nome já usado por outra ativa dá `409`.
+- **Estornar um movimento de caixinha encerrada** exige reabrir antes (`422` até lá). O estorno direto deixaria dinheiro numa caixinha encerrada, que não se movimenta; assim, encerrada tem sempre saldo zero. Depois de reabrir, valem as regras de qualquer estorno: uma vez só, ligado ao original por `reversalOfId`, sem deixar o saldo negativo.
 - **Fonte vinculada arquivada** trava depósito e retirada. O dinheiro continua podendo ir para outra caixinha.
 - **Depósito recorrente:** nasce previsto e só move dinheiro quando é confirmado. Geração, pausa, edição e encerramento são os de "Recorrências".
 - **Concorrência:** toda operação que muda o saldo atualiza a versão da caixinha (`rowversion`) na mesma gravação. De duas ao mesmo tempo, a segunda dá `409` e não grava nada.
-- **No banco:** tabela `SavingsBoxes`, com o mesmo id da fonte (`FinancialSources`, tipo `SavingsBox`) que guarda o nome, a situação e o dinheiro. FKs compostas garantem o mesmo dono da fonte vinculada, do saldo inicial e da recorrência.
+- **No banco:** tabela `SavingsBoxes`, com o mesmo id da fonte (`FinancialSources`, tipo `SavingsBox`) que guarda o nome, a situação e o dinheiro. FKs compostas garantem o mesmo dono da fonte vinculada, do saldo inicial, da recorrência e dos encerramentos (`SavingsBoxClosures`, só com inclusão e data de reabertura).
+- **Desfazer a migration `AddSavingsBoxes`:** com qualquer caixinha cadastrada, ela para com erro antes de alterar o banco. `scripts/sql/release-savings-boxes.sql` faz o tratamento explícito: transforma as caixinhas em fontes comuns, sem mexer em lançamentos nem saldos (o que se perde está no próprio script). Se for gerar o SQL da reversão com `dotnet ef migrations script`, rode com `sqlcmd -b`, para parar no erro.
 
 ## Requisitos pendentes (obrigatórios)
 

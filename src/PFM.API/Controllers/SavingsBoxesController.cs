@@ -9,7 +9,7 @@ namespace PFM.API.Controllers;
 /// Caixinhas e reservas do usuário logado. Exige login (política padrão) e CSRF nos métodos que alteram dados. Cada
 /// movimento é um lançamento de transferência, estornado em <c>POST /transactions/{id}/reverse</c>. Não há DELETE: a
 /// caixinha é encerrada. Erros: 400 dados inválidos, 404 inexistente ou de outro usuário, 409 nome repetido ou operação
-/// simultânea na caixinha, 422 regra (ex.: saldo insuficiente, caixinha encerrada, fonte que não é a vinculada).
+/// simultânea na caixinha, 422 regra (ex.: saldo insuficiente, caixinha encerrada, fonte que não é a vinculada, vínculo com fonte que não é conta bancária).
 /// </summary>
 [ApiController]
 [Route("api/v1/savings-boxes")]
@@ -31,7 +31,7 @@ public sealed class SavingsBoxesController(SavingsBoxService boxes, RecurrenceSe
     public Task<SavingsBoxResponse> Get(Guid id, CancellationToken cancellationToken) => boxes.GetAsync(id, cancellationToken);
 
     /// <summary>
-    /// Cria, independente ou integrada a uma fonte (<c>linkedSourceId</c>). O saldo inicial sai de uma fonte ou, com
+    /// Cria, independente ou integrada a uma conta bancária (<c>linkedSourceId</c>). O saldo inicial sai de uma fonte ou, com
     /// <c>initialBalanceOutsideSources</c>, é dinheiro que ainda não está em nenhuma.
     /// </summary>
     [HttpPost]
@@ -72,10 +72,21 @@ public sealed class SavingsBoxesController(SavingsBoxService boxes, RecurrenceSe
         Guid id, [FromQuery] SavingsMovementQuery query, CancellationToken cancellationToken) =>
         boxes.MovementsAsync(id, query, cancellationToken);
 
-    /// <summary>Encerra de vez, com saldo zero e nenhum depósito a caminho. O histórico continua disponível.</summary>
+    /// <summary>Encerra, com saldo zero e nenhum depósito a caminho. O histórico continua disponível.</summary>
     [HttpPost("{id:guid}/close")]
     [ProducesResponseType<SavingsBoxResponse>(StatusCodes.Status200OK)]
     public Task<SavingsBoxResponse> Close(Guid id, CancellationToken cancellationToken) => boxes.CloseAsync(id, cancellationToken);
+
+    /// <summary>Reabre, sem lançamento e sem mudar o saldo. Necessário para estornar um movimento de uma caixinha encerrada.</summary>
+    [HttpPost("{id:guid}/reopen")]
+    [ProducesResponseType<SavingsBoxResponse>(StatusCodes.Status200OK)]
+    public Task<SavingsBoxResponse> Reopen(Guid id, CancellationToken cancellationToken) => boxes.ReopenAsync(id, cancellationToken);
+
+    /// <summary>Histórico de encerramentos e reaberturas, do mais recente para o mais antigo.</summary>
+    [HttpGet("{id:guid}/closures")]
+    [ProducesResponseType<IReadOnlyList<SavingsBoxClosureResponse>>(StatusCodes.Status200OK)]
+    public Task<IReadOnlyList<SavingsBoxClosureResponse>> Closures(Guid id, CancellationToken cancellationToken) =>
+        boxes.ClosuresAsync(id, cancellationToken);
 
     /// <summary>Depósitos recorrentes da caixinha, inclusive os encerrados.</summary>
     [HttpGet("{id:guid}/recurring-deposits")]

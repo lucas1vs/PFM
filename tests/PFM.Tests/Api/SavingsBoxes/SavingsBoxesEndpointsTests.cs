@@ -205,6 +205,31 @@ public sealed class SavingsBoxesEndpointsTests(SqlServerFixture database) : Plan
         Assert.Equal(60m, (await TransferAsync(box.Id, other.Id)).DestinationBox!.Balance);
     }
 
+    [Theory]
+    [InlineData("MealVoucher")]
+    [InlineData("FoodVoucher")]
+    [InlineData("TransportVoucher")]
+    [InlineData("Cash")]
+    [InlineData("Other")]
+    public async Task Integrada_SoComContaBancaria_EAIndependenteSegueComQualquerFonte(string type)
+    {
+        var source = await CreateSourceAsync(Alice, "Outra fonte", type);
+        await AssertRuleAsync(await PostAsync(Boxes, new { name = "Reserva", linkedSourceId = source }), SavingsBox.LinkOnlyToBankAccountMessage);
+        Assert.Empty(await GetAsync<List<SavingsBoxResponse>>($"{Boxes}?includeClosed=true"));
+
+        var free = await CreateAsync(new { name = "Reserva" });
+        await AssertStatusAsync(await PostAsync($"{Boxes}/{free.Id}/deposits", new { amount = 5m, sourceId = source }), HttpStatusCode.Created);
+        Assert.Equal((null, 5m), ((await BoxAsync(free.Id)).LinkedSourceId, (await BoxAsync(free.Id)).Balance));
+    }
+
+    [Fact]
+    public async Task Integrada_ContaArquivada_Recusa_ENadaEGravado()
+    {
+        await AssertStatusAsync(await PostAsync($"/api/v1/financial-sources/{Bank}/archive"), HttpStatusCode.NoContent);
+        await AssertStatusAsync(await PostAsync(Boxes, new { name = "Reserva", linkedSourceId = Bank }), HttpStatusCode.UnprocessableEntity);
+        Assert.Empty(await GetAsync<List<SavingsBoxResponse>>($"{Boxes}?includeClosed=true"));
+    }
+
     [Fact]
     public async Task ValoresEFontesInvalidos_Recusa()
     {
@@ -449,7 +474,8 @@ public sealed class SavingsBoxesEndpointsTests(SqlServerFixture database) : Plan
         HttpResponseMessage[] responses =
         [
             await bob.Client.GetAsync(url), await bob.Client.GetAsync($"{url}/movements"), await bob.Client.GetAsync($"{url}/recurring-deposits"),
-            await bob.Client.PatchAsJsonAsync(url, new { name = "Minha" }), await Post($"{url}/close", new { }),
+            await bob.Client.GetAsync($"{url}/closures"),
+            await bob.Client.PatchAsJsonAsync(url, new { name = "Minha" }), await Post($"{url}/close", new { }), await Post($"{url}/reopen", new { }),
             await Post($"{url}/deposits", new { amount = 1m, sourceId = bobBank }), await Post($"{url}/withdrawals", new { amount = 1m, sourceId = bobBank }),
             await Post($"{url}/transfers", new { amount = 1m, destinationBoxId = bobBox }),
             await Post($"{url}/recurring-deposits", new { amount = 1m, sourceId = bobBank, frequency = "Monthly", startDate = Today }),
@@ -497,7 +523,7 @@ public sealed class SavingsBoxesEndpointsTests(SqlServerFixture database) : Plan
             await RecurringAsync(box.Id, new { amount = 1m, sourceId = Bank, frequency = "Monthly", startDate = Today }),
             await PatchAsync(box.Id, new { name = "Nova" }),
             await PostAsync($"{Boxes}/{box.Id}/close"),
-            await ReverseRawAsync(withdrawal.TransactionId), // devolveria saldo a uma caixinha encerrada
+            await ReverseRawAsync(withdrawal.TransactionId), // devolveria saldo a uma caixinha encerrada: reabrir antes
         ];
         foreach (var response in blocked)
         {
@@ -508,6 +534,132 @@ public sealed class SavingsBoxesEndpointsTests(SqlServerFixture database) : Plan
         Assert.Equal([other.Id], (await GetAsync<List<SavingsBoxResponse>>(Boxes)).Select(b => b.Id));
         Assert.Equal(2, (await GetAsync<List<SavingsBoxResponse>>($"{Boxes}?includeClosed=true")).Count);
         Assert.Equal(5_010m, await AssetsAsync());
+    }
+
+    // ---------- Reabertura ----------
+
+    [Fact]
+    public async Task Reabrir_NaoMudaSaldoNemHistorico_EGuardaAsDatas()
+    {
+        var box = await ClosedBoxAsync();
+        var before = (await MovementsAsync(box.Id)).Items;
+        var closedAt = (await BoxAsync(box.Id)).ClosedAt!.Value;
+
+        Clock.Set(2026, 6, 20);
+        var reopened = await ReopenAsync(box.Id);
+        Assert.Equal((false, null, 0m), (reopened.IsClosed, reopened.ClosedAt, reopened.Balance));
+        Assert.Equal(before, (await MovementsAsync(box.Id)).Items);
+        Assert.Equal(5_000m, await AssetsAsync());
+        var reopenedAt = Clock.GetUtcNow();
+        Assert.Equal([new(closedAt, reopenedAt)], await ClosuresAsync(box.Id));
+
+        await AssertRuleAsync(await PostAsync($"{Boxes}/{box.Id}/reopen"), SavingsBoxStatement.NotClosedMessage);
+
+        // Encerrar de novo cria outro registro; o primeiro fica como estava.
+        Clock.Set(2026, 6, 25);
+        await CloseAsync(box.Id);
+        Assert.Equal([new(Clock.GetUtcNow(), null), new(closedAt, reopenedAt)], await ClosuresAsync(box.Id));
+        Assert.True((await BoxAsync(box.Id)).IsClosed);
+    }
+
+    [Fact]
+    public async Task Reabrir_VoltaAMovimentar()
+    {
+        var box = await ClosedBoxAsync();
+        await ReopenAsync(box.Id);
+
+        await DepositAsync(box.Id, 30m);
+        Assert.Equal(20m, (await WithdrawAsync(box.Id, new { amount = 10m, sourceId = Bank })).Box.Balance);
+        await AssertRuleAsync(await PostAsync($"{Boxes}/{box.Id}/withdrawals", new { amount = 21m, sourceId = Bank }), SavingsBoxStatement.InsufficientBalanceMessage);
+        await AssertStatusAsync(await PatchAsync(box.Id, new { purpose = "De novo" }), HttpStatusCode.OK);
+        await AssertStatusAsync(await RecurringAsync(box.Id, new { amount = 1m, sourceId = Bank, frequency = "Monthly", startDate = Today }), HttpStatusCode.Created);
+        Assert.Equal((4_980m, 5_000m), (await BalanceAsync(), await AssetsAsync()));
+        await AssertNoIncomeOrExpenseAsync(income: 0m);
+    }
+
+    [Fact]
+    public async Task Reabrir_EEstornar_ComAsRegrasDeQualquerEstorno()
+    {
+        await FundBankAsync();
+        var box = await CreateAsync(new { name = "Reserva" });
+        var deposit = await DepositAsync(box.Id, 500m);
+        var withdrawal = await WithdrawAsync(box.Id, new { sourceId = Bank });
+        await CloseAsync(box.Id);
+        await AssertRuleAsync(await ReverseRawAsync(withdrawal.TransactionId), SavingsBoxStatement.ClosedMessage);
+        await ReopenAsync(box.Id);
+
+        // Reabrir não libera saldo negativo: o depósito não pode ser desfeito enquanto a retirada valer.
+        await AssertRuleAsync(await ReverseRawAsync(deposit.TransactionId), SavingsBoxStatement.InsufficientBalanceMessage);
+
+        var reversal = await ReadAsync<TransactionResponse>(await ReverseRawAsync(withdrawal.TransactionId), HttpStatusCode.Created);
+        Assert.Equal(withdrawal.TransactionId, reversal.ReversalOfId);
+        Assert.Equal((500m, 4_500m, 5_000m), ((await BoxAsync(box.Id)).Balance, await BalanceAsync(), await AssetsAsync()));
+        var original = await GetAsync<TransactionResponse>($"{Transactions}/{withdrawal.TransactionId}");
+        Assert.Equal((500m, Today, TransactionStatus.Confirmed), (original.Amount, original.Date, original.Status));
+
+        await AssertStatusAsync(await ReverseRawAsync(withdrawal.TransactionId), HttpStatusCode.UnprocessableEntity);
+        await AssertRuleAsync(await PostAsync($"{Boxes}/{box.Id}/close"), SavingsBoxStatement.CloseWithBalanceMessage);
+        Assert.Equal(500m, (await BoxAsync(box.Id)).Balance);
+    }
+
+    [Fact]
+    public async Task EstornoDeTransferencia_ExigeAsDuasCaixinhasAbertas()
+    {
+        await FundBankAsync();
+        var a = await CreateAsync(new { name = "A" });
+        var b = await CreateAsync(new { name = "B" });
+        await DepositAsync(a.Id, 100m);
+        var transfer = await TransferAsync(a.Id, b.Id);
+        await CloseAsync(a.Id);
+
+        await AssertRuleAsync(await ReverseRawAsync(transfer.TransactionId), SavingsBoxStatement.ClosedMessage);
+        await ReopenAsync(a.Id);
+        await ReverseAsync(transfer.TransactionId);
+        Assert.Equal((100m, 0m, 5_000m), ((await BoxAsync(a.Id)).Balance, (await BoxAsync(b.Id)).Balance, await AssetsAsync()));
+    }
+
+    [Fact]
+    public async Task Reabertura_OperacoesSimultaneas_UmaVence()
+    {
+        await FundBankAsync();
+        var box = await CreateAsync(new { name = "Reserva" });
+        var deposit = await DepositAsync(box.Id, 100m);
+        var withdrawal = await WithdrawAsync(box.Id, new { sourceId = Bank });
+
+        await AssertOneWinsAsync(() => PostAsync($"{Boxes}/{box.Id}/close"), () => PostAsync($"{Boxes}/{box.Id}/close"));
+        await AssertOneWinsAsync(() => PostAsync($"{Boxes}/{box.Id}/reopen"), () => PostAsync($"{Boxes}/{box.Id}/reopen"));
+        Assert.Single(await ClosuresAsync(box.Id));
+
+        await AssertOneWinsAsync(() => ReverseRawAsync(withdrawal.TransactionId), () => ReverseRawAsync(withdrawal.TransactionId));
+        Assert.Equal(100m, (await BoxAsync(box.Id)).Balance);
+        await AssertOneWinsAsync(() => ReverseRawAsync(deposit.TransactionId),
+            () => PostAsync($"{Boxes}/{box.Id}/withdrawals", new { amount = 100m, sourceId = Bank }));
+        Assert.Equal((0m, 5_000m), ((await BoxAsync(box.Id)).Balance, await BalanceAsync()));
+    }
+
+    [Fact]
+    public async Task Reabrir_ComONomeEmUso_Da409_EContinuaEncerrada()
+    {
+        var box = await ClosedBoxAsync();
+        var other = await CreateAsync(new { name = "reserva" });
+
+        await AssertStatusAsync(await PostAsync($"{Boxes}/{box.Id}/reopen"), HttpStatusCode.Conflict);
+        Assert.True((await BoxAsync(box.Id)).IsClosed);
+        Assert.Null(Assert.Single(await ClosuresAsync(box.Id)).ReopenedAt);
+
+        await AssertStatusAsync(await PatchAsync(other.Id, new { name = "Outra" }), HttpStatusCode.OK);
+        Assert.False((await ReopenAsync(box.Id)).IsClosed);
+    }
+
+    [Fact]
+    public async Task Reabrir_CaixinhaDeOutroUsuario_Da404_ENaoReabre()
+    {
+        var box = await ClosedBoxAsync();
+        using var bob = await LoggedInSessionAsync();
+
+        await AssertStatusAsync(await bob.Client.PostAsJsonAsync($"{Boxes}/{box.Id}/reopen", new { }), HttpStatusCode.NotFound);
+        await AssertStatusAsync(await bob.Client.GetAsync($"{Boxes}/{box.Id}/closures"), HttpStatusCode.NotFound);
+        Assert.True((await BoxAsync(box.Id)).IsClosed);
     }
 
     // ---------- Depósito recorrente ----------
@@ -616,6 +768,22 @@ public sealed class SavingsBoxesEndpointsTests(SqlServerFixture database) : Plan
     private Task<HttpResponseMessage> EntryRawAsync(object body) => PostAsync(Transactions, body);
 
     private async Task<SavingsBoxResponse> CreateAsync(object body) => await ReadAsync<SavingsBoxResponse>(await PostAsync(Boxes, body), HttpStatusCode.Created);
+
+    /// <summary>Banco com 5.000 e uma caixinha "Reserva" encerrada, depois de um depósito e uma retirada de 100.</summary>
+    private async Task<SavingsBoxResponse> ClosedBoxAsync()
+    {
+        await FundBankAsync();
+        var box = await CreateAsync(new { name = "Reserva" });
+        await DepositAsync(box.Id, 100m);
+        await WithdrawAsync(box.Id, new { sourceId = Bank });
+        return await CloseAsync(box.Id);
+    }
+
+    private async Task<SavingsBoxResponse> CloseAsync(Guid id) => await ReadAsync<SavingsBoxResponse>(await PostAsync($"{Boxes}/{id}/close"), HttpStatusCode.OK);
+
+    private async Task<SavingsBoxResponse> ReopenAsync(Guid id) => await ReadAsync<SavingsBoxResponse>(await PostAsync($"{Boxes}/{id}/reopen"), HttpStatusCode.OK);
+
+    private Task<List<SavingsBoxClosureResponse>> ClosuresAsync(Guid id) => GetAsync<List<SavingsBoxClosureResponse>>($"{Boxes}/{id}/closures");
 
     private Task<SavingsBoxResponse> BoxAsync(Guid id) => GetAsync<SavingsBoxResponse>($"{Boxes}/{id}");
 

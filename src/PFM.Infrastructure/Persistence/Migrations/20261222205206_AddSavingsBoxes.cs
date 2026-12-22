@@ -6,7 +6,7 @@ using Microsoft.EntityFrameworkCore.Migrations;
 namespace PFM.Infrastructure.Persistence.Migrations;
 
 /// <inheritdoc />
-public partial class _20261222151328_AddSavingsBoxes : Migration
+public partial class _20261222205206_AddSavingsBoxes : Migration
 {
     /// <inheritdoc />
     protected override void Up(MigrationBuilder migrationBuilder)
@@ -76,6 +76,33 @@ public partial class _20261222151328_AddSavingsBoxes : Migration
                     onDelete: ReferentialAction.Restrict);
             });
 
+        migrationBuilder.CreateTable(
+            name: "SavingsBoxClosures",
+            columns: table => new
+            {
+                Id = table.Column<Guid>(type: "uniqueidentifier", nullable: false),
+                UserId = table.Column<Guid>(type: "uniqueidentifier", nullable: false),
+                SavingsBoxId = table.Column<Guid>(type: "uniqueidentifier", nullable: false),
+                ReopenedAt = table.Column<DateTimeOffset>(type: "datetimeoffset", nullable: true),
+                CreatedAt = table.Column<DateTimeOffset>(type: "datetimeoffset", nullable: false)
+            },
+            constraints: table =>
+            {
+                table.PrimaryKey("PK_SavingsBoxClosures", x => x.Id);
+                table.ForeignKey(
+                    name: "FK_SavingsBoxClosures_AspNetUsers_UserId",
+                    column: x => x.UserId,
+                    principalTable: "AspNetUsers",
+                    principalColumn: "Id",
+                    onDelete: ReferentialAction.Restrict);
+                table.ForeignKey(
+                    name: "FK_SavingsBoxClosures_SavingsBoxes_UserId_SavingsBoxId",
+                    columns: x => new { x.UserId, x.SavingsBoxId },
+                    principalTable: "SavingsBoxes",
+                    principalColumns: new[] { "UserId", "Id" },
+                    onDelete: ReferentialAction.Restrict);
+            });
+
         migrationBuilder.CreateIndex(
             name: "IX_Recurrences_UserId_SavingsBoxId",
             table: "Recurrences",
@@ -90,6 +117,18 @@ public partial class _20261222151328_AddSavingsBoxes : Migration
             name: "CK_Recurrences_Type",
             table: "Recurrences",
             sql: "[Type] IN ('Income', 'Expense', 'Transfer')");
+
+        migrationBuilder.CreateIndex(
+            name: "IX_SavingsBoxClosures_SavingsBoxId",
+            table: "SavingsBoxClosures",
+            column: "SavingsBoxId",
+            unique: true,
+            filter: "[ReopenedAt] IS NULL");
+
+        migrationBuilder.CreateIndex(
+            name: "IX_SavingsBoxClosures_UserId_SavingsBoxId",
+            table: "SavingsBoxClosures",
+            columns: new[] { "UserId", "SavingsBoxId" });
 
         migrationBuilder.CreateIndex(
             name: "IX_SavingsBoxes_UserId_LinkedSourceId",
@@ -110,12 +149,26 @@ public partial class _20261222151328_AddSavingsBoxes : Migration
             onDelete: ReferentialAction.Restrict);
     }
 
-    /// <inheritdoc />
+    /// <summary>
+    /// Só desfaz sem caixinhas. A versão anterior não conhece o tipo SavingsBox, e apagar as fontes levaria junto os
+    /// lançamentos: com qualquer dado do módulo, para antes da primeira alteração. O tratamento explícito está em
+    /// scripts/sql/release-savings-boxes.sql.
+    /// </summary>
     protected override void Down(MigrationBuilder migrationBuilder)
     {
+        migrationBuilder.Sql("""
+            IF EXISTS (SELECT 1 FROM SavingsBoxes)
+                OR EXISTS (SELECT 1 FROM FinancialSources WHERE Type = N'SavingsBox')
+                OR EXISTS (SELECT 1 FROM Recurrences WHERE SavingsBoxId IS NOT NULL)
+                THROW 50000, N'AddSavingsBoxes não foi desfeita: há caixinhas cadastradas, e desfazer perderia dados financeiros. Nada foi alterado. Rode antes scripts/sql/release-savings-boxes.sql, que as transforma em fontes comuns e preserva os lançamentos.', 1;
+            """);
+
         migrationBuilder.DropForeignKey(
             name: "FK_Recurrences_SavingsBoxes_UserId_SavingsBoxId",
             table: "Recurrences");
+
+        migrationBuilder.DropTable(
+            name: "SavingsBoxClosures");
 
         migrationBuilder.DropTable(
             name: "SavingsBoxes");

@@ -323,7 +323,8 @@ public sealed class TransactionService(
             card.RegisterOperation();
         }
 
-        // Caixinha: o estorno também é um movimento dela. Precisa estar aberta e ter saldo para o que sai.
+        // Caixinha: o estorno também é um movimento dela. Precisa estar aberta (a encerrada é reaberta antes, para o
+        // dinheiro nunca ficar numa caixinha que não se movimenta) e ter saldo para o que sai.
         foreach (var (boxId, box) in await BoxesOfAsync(transaction, cancellationToken))
         {
             var effect = reversal.BalanceEffectOn(boxId);

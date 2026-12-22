@@ -12,8 +12,8 @@ using PFM.Infrastructure.Persistence;
 namespace PFM.Infrastructure.Persistence.Migrations;
 
 [DbContext(typeof(AppDbContext))]
-[Migration("20261222151328_AddSavingsBoxes")]
-partial class _20261222151328_AddSavingsBoxes
+[Migration("20261222205206_AddSavingsBoxes")]
+partial class _20261222205206_AddSavingsBoxes
 {
     /// <inheritdoc />
     protected override void BuildTargetModel(ModelBuilder modelBuilder)
@@ -1065,6 +1065,35 @@ partial class _20261222151328_AddSavingsBoxes
                     });
             });
 
+        modelBuilder.Entity("PFM.Domain.SavingsBoxes.SavingsBoxClosure", b =>
+            {
+                b.Property<Guid>("Id")
+                    .HasColumnType("uniqueidentifier");
+
+                b.Property<DateTimeOffset>("CreatedAt")
+                    .HasColumnType("datetimeoffset");
+
+                b.Property<DateTimeOffset?>("ReopenedAt")
+                    .HasColumnType("datetimeoffset");
+
+                b.Property<Guid>("SavingsBoxId")
+                    .HasColumnType("uniqueidentifier");
+
+                b.Property<Guid>("UserId")
+                    .IsConcurrencyToken()
+                    .HasColumnType("uniqueidentifier");
+
+                b.HasKey("Id");
+
+                b.HasIndex("SavingsBoxId")
+                    .IsUnique()
+                    .HasFilter("[ReopenedAt] IS NULL");
+
+                b.HasIndex("UserId", "SavingsBoxId");
+
+                b.ToTable("SavingsBoxClosures");
+            });
+
         modelBuilder.Entity("PFM.Domain.Transactions.Transaction", b =>
             {
                 b.Property<Guid>("Id")
@@ -1644,6 +1673,23 @@ partial class _20261222151328_AddSavingsBoxes
                     .HasPrincipalKey("UserId", "Id")
                     .OnDelete(DeleteBehavior.Restrict)
                     .HasConstraintName("FK_SavingsBoxes_Transactions_UserId_OpeningTransactionId");
+            });
+
+        modelBuilder.Entity("PFM.Domain.SavingsBoxes.SavingsBoxClosure", b =>
+            {
+                b.HasOne("PFM.Infrastructure.Identity.AppUser", null)
+                    .WithMany()
+                    .HasForeignKey("UserId")
+                    .OnDelete(DeleteBehavior.Restrict)
+                    .IsRequired();
+
+                b.HasOne("PFM.Domain.SavingsBoxes.SavingsBox", null)
+                    .WithMany()
+                    .HasForeignKey("UserId", "SavingsBoxId")
+                    .HasPrincipalKey("UserId", "Id")
+                    .OnDelete(DeleteBehavior.Restrict)
+                    .IsRequired()
+                    .HasConstraintName("FK_SavingsBoxClosures_SavingsBoxes_UserId_SavingsBoxId");
             });
 
         modelBuilder.Entity("PFM.Domain.Transactions.Transaction", b =>

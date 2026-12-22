@@ -49,6 +49,8 @@ public interface IAppDbContext
 
     DbSet<SavingsBox> SavingsBoxes { get; }
 
+    DbSet<SavingsBoxClosure> SavingsBoxClosures { get; }
+
     DbSet<Budget> Budgets { get; }
 
     DbSet<BudgetItem> BudgetItems { get; }

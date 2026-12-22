@@ -12,7 +12,8 @@ public sealed record DailyChange(DateOnly Date, decimal Amount);
 /// </summary>
 public sealed class SavingsBoxStatement
 {
-    public const string ClosedMessage = "A caixinha está encerrada e não pode ser movimentada nem alterada.";
+    public const string ClosedMessage = "A caixinha está encerrada. Reabra antes de movimentar, alterar ou estornar.";
+    public const string NotClosedMessage = "A caixinha não está encerrada.";
     public const string InsufficientBalanceMessage = "A caixinha não tem saldo suficiente para esse valor.";
     public const string InsufficientOnDateMessage =
         "O valor não cabe no saldo que a caixinha tinha nessa data (ou deixaria negativo um dia depois dela).";
@@ -89,9 +90,10 @@ public sealed class SavingsBoxStatement
     }
 
     /// <summary>
-    /// Encerra de vez: arquiva a fonte (o nome fica livre) e preserva o histórico. Exige saldo zero e nada a caminho.
+    /// Encerra: arquiva a fonte (o nome fica livre) e preserva o histórico. Exige saldo zero e nada a caminho. Uma
+    /// caixinha encerrada tem sempre saldo zero: por isso o estorno de um movimento dela exige reabrir antes.
     /// </summary>
-    public void Close(bool hasUpcomingDeposits, DateTimeOffset now)
+    public SavingsBoxClosure Close(bool hasUpcomingDeposits, DateTimeOffset now)
     {
         EnsureOpen();
         if (Balance != 0m)
@@ -105,6 +107,22 @@ public sealed class SavingsBoxStatement
         }
 
         Account.Archive(now);
+        Box.RegisterOperation();
+        return new SavingsBoxClosure(Box, now);
+    }
+
+    /// <summary>
+    /// Reabre: só muda a situação. Não cria lançamento, não mexe no saldo, e o encerramento desfeito fica no histórico.
+    /// </summary>
+    public void Reopen(SavingsBoxClosure closure, DateTimeOffset now)
+    {
+        if (!IsClosed)
+        {
+            throw new DomainException(NotClosedMessage);
+        }
+
+        closure.Reopen(Box, now);
+        Account.Unarchive();
         Box.RegisterOperation();
     }
 }

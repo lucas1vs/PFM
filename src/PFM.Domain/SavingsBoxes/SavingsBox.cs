@@ -11,15 +11,17 @@ namespace PFM.Domain.SavingsBoxes;
 /// <item>O dinheiro fica numa <see cref="FinancialSource"/> própria, do tipo <see cref="FinancialSourceType.SavingsBox"/>
 /// e com o mesmo id, que guarda também o nome e o encerramento. Por isso depósito, retirada e transferência são
 /// lançamentos comuns, e o saldo sai da mesma soma das outras fontes.</item>
-/// <item>Integrada (<see cref="LinkedSourceId"/>): só deposita e retira da fonte vinculada, e o vínculo não muda.
+/// <item>Integrada (<see cref="LinkedSourceId"/>): só deposita e retira da conta bancária vinculada, e o vínculo não muda.
 /// Independente: a fonte é escolhida em cada movimentação.</item>
-/// <item>Toda operação que muda o saldo (ou encerra) altera <see cref="OperationCount"/>, e com ele a versão da linha
+/// <item>Toda operação que muda o saldo (ou encerra e reabre) altera <see cref="OperationCount"/>, e com ele a versão da linha
 /// (<c>rowversion</c>): de duas simultâneas, a segunda falha, e o saldo nunca fica negativo.</item>
 /// </list>
 /// </summary>
 public sealed class SavingsBox : Entity, IUserOwned
 {
     public const int PurposeMaxLength = 200;
+
+    public const string LinkOnlyToBankAccountMessage = "Uma caixinha integrada só pode ser vinculada a uma conta bancária.";
 
     public const string DeadlineInPastMessage = "O prazo não pode ser anterior a hoje.";
 
@@ -36,7 +38,7 @@ public sealed class SavingsBox : Entity, IUserOwned
     /// <summary>Até quando; <c>null</c> = sem prazo. Só informa: passar dele não bloqueia nada.</summary>
     public DateOnly? Deadline { get; private set; }
 
-    /// <summary>Fonte da caixinha integrada; <c>null</c> = independente.</summary>
+    /// <summary>Conta bancária da caixinha integrada; <c>null</c> = independente.</summary>
     public Guid? LinkedSourceId { get; private set; }
 
     /// <summary>Lançamento do saldo inicial; <c>null</c> = começou zerada.</summary>
@@ -63,7 +65,9 @@ public sealed class SavingsBox : Entity, IUserOwned
         if (linkedSource is not null)
         {
             EntryRules.EnsureSourceUsable(userId, linkedSource);
-            box.LinkedSourceId = linkedSource.Id;
+            box.LinkedSourceId = linkedSource.Type == FinancialSourceType.BankAccount
+                ? linkedSource.Id
+                : throw new DomainException(LinkOnlyToBankAccountMessage);
         }
 
         box.DescribePurpose(purpose);

@@ -67,6 +67,8 @@ public sealed class AppDbContext(DbContextOptions<AppDbContext> options, ICurren
 
     public DbSet<SavingsBox> SavingsBoxes => Set<SavingsBox>();
 
+    public DbSet<SavingsBoxClosure> SavingsBoxClosures => Set<SavingsBoxClosure>();
+
     public DbSet<Budget> Budgets => Set<Budget>();
 
     public DbSet<BudgetItem> BudgetItems => Set<BudgetItem>();
@@ -325,17 +327,18 @@ public sealed class AppDbContext(DbContextOptions<AppDbContext> options, ICurren
 
     /// <summary>
     /// Segunda barreira para as caixinhas: o tipo de uma fonte nunca muda, a caixinha e a fonte dela nascem juntas, nenhuma
-    /// das duas é apagada, e o vínculo e o saldo inicial ficam como nasceram.
+    /// das duas é apagada, e o vínculo e o saldo inicial ficam como nasceram. Os encerramentos só ganham a data de reabertura.
     /// </summary>
     private void EnsureSavingsBoxesAreConsistent()
     {
         if (ChangesOutside<SavingsBox>(nameof(SavingsBox.Purpose), nameof(SavingsBox.TargetAmount), nameof(SavingsBox.Deadline),
                 nameof(SavingsBox.OperationCount))
+            || ChangesOutside<SavingsBoxClosure>(nameof(SavingsBoxClosure.ReopenedAt))
             || ChangeTracker.Entries<FinancialSource>().Any(e =>
                 (e.State == EntityState.Modified && e.Property(s => s.Type).IsModified)
                 || (e.State == EntityState.Deleted && e.Entity.IsSavingsBox)))
         {
-            throw new DomainException("O vínculo e o saldo inicial de uma caixinha não podem ser alterados, e ela não pode ser apagada.");
+            throw new DomainException("O vínculo, o saldo inicial e os encerramentos de uma caixinha não podem ser alterados, e ela não pode ser apagada.");
         }
 
         var boxes = ChangeTracker.Entries<SavingsBox>().Where(e => e.State == EntityState.Added).Select(e => e.Entity.Id).ToHashSet();

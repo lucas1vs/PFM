@@ -53,3 +53,26 @@ internal sealed class SavingsBoxConfiguration : IEntityTypeConfiguration<Savings
             .OnDelete(DeleteBehavior.Restrict);
     }
 }
+
+/// <summary>Encerramentos: histórico, com no máximo um em vigor por caixinha (índice único filtrado).</summary>
+internal sealed class SavingsBoxClosureConfiguration : IEntityTypeConfiguration<SavingsBoxClosure>
+{
+    public void Configure(EntityTypeBuilder<SavingsBoxClosure> builder)
+    {
+        builder.ToTable("SavingsBoxClosures");
+
+        builder.HasKey(closure => closure.Id);
+        builder.Property(closure => closure.Id).ValueGeneratedNever();
+
+        builder.HasOne<AppUser>().WithMany().HasForeignKey(closure => closure.UserId).OnDelete(DeleteBehavior.Restrict);
+
+        builder.HasOne<SavingsBox>()
+            .WithMany()
+            .HasForeignKey(closure => new { closure.UserId, closure.SavingsBoxId })
+            .HasPrincipalKey(box => new { box.UserId, box.Id })
+            .HasConstraintName("FK_SavingsBoxClosures_SavingsBoxes_UserId_SavingsBoxId")
+            .OnDelete(DeleteBehavior.Restrict);
+
+        builder.HasIndex(closure => closure.SavingsBoxId).IsUnique().HasFilter("[ReopenedAt] IS NULL");
+    }
+}

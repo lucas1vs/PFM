@@ -72,6 +72,9 @@ internal sealed class ExpectedExceptionHandler(
         "IX_BudgetClosures_BudgetId",
     };
 
+    /// <summary>Índice único do encerramento em vigor: a mesma caixinha encerrada duas vezes ao mesmo tempo (conferido por teste).</summary>
+    public const string SavingsBoxClosureIndex = "IX_SavingsBoxClosures_SavingsBoxId";
+
     /// <summary>Erros do SQL Server para chave duplicada: 2601 (índice único) e 2627 (constraint UNIQUE/PK).</summary>
     private static readonly int[] UniqueViolationNumbers = [2601, 2627];
 
@@ -132,7 +135,7 @@ internal sealed class ExpectedExceptionHandler(
             Problem(StatusCodes.Status409Conflict, ConcurrentEditTitle, ConcurrentGenerationDetail),
         DbUpdateException update when IsUniqueViolation(update, CardInvoiceIndex) =>
             Problem(StatusCodes.Status409Conflict, ConcurrentEditTitle, ConcurrentCardDetail),
-        DbUpdateException update when BudgetIndexes.Any(index => IsUniqueViolation(update, index)) =>
+        DbUpdateException update when BudgetIndexes.Append(SavingsBoxClosureIndex).Any(index => IsUniqueViolation(update, index)) =>
             Problem(StatusCodes.Status409Conflict, ConcurrentEditTitle, ConcurrentEditDetail),
         DbUpdateException update when IsDuplicateNameViolation(update) =>
             Problem(StatusCodes.Status409Conflict, DuplicateNameTitle, detail: null),

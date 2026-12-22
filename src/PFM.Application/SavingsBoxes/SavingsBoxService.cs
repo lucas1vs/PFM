@@ -6,6 +6,7 @@ using PFM.Application.Common.Persistence;
 using PFM.Application.FinancialSources;
 using PFM.Application.Transactions;
 using PFM.Domain.Accounts;
+using PFM.Domain.Common;
 using PFM.Domain.Recurrences;
 using PFM.Domain.SavingsBoxes;
 using PFM.Domain.Transactions;
@@ -30,6 +31,9 @@ public sealed class SavingsBoxService(
     IValidator<SavingsMovementQuery> queryValidator)
 {
     public const string OpeningDescription = "Saldo inicial";
+
+    public const string ReopenNameTakenMessage =
+        "Já existe uma fonte financeira ou caixinha ativa com esse nome. Renomeie a outra antes de reabrir esta caixinha.";
 
     // ---------- Consultas ----------
 
@@ -90,6 +94,20 @@ public sealed class SavingsBoxService(
             .ToDictionaryAsync(s => s.Id, cancellationToken);
         var items = page.Select(t => Movement(t, id, opening.OpeningTransactionId, others)).ToList();
         return new PagedResponse<SavingsMovementResponse>(items, query.Page, query.PageSize, total);
+    }
+
+    /// <summary>Encerramentos, do mais recente para o mais antigo, com a data de reabertura de cada um.</summary>
+    public async Task<IReadOnlyList<SavingsBoxClosureResponse>> ClosuresAsync(Guid id, CancellationToken cancellationToken = default)
+    {
+        if (!await db.SavingsBoxes.AnyAsync(b => b.Id == id, cancellationToken))
+        {
+            throw new NotFoundException(SavingsBoxStatements.NotFoundMessage);
+        }
+
+        return await db.SavingsBoxClosures.AsNoTracking().Where(c => c.SavingsBoxId == id)
+            .OrderByDescending(c => c.CreatedAt)
+            .Select(c => new SavingsBoxClosureResponse(c.CreatedAt, c.ReopenedAt))
+            .ToListAsync(cancellationToken);
     }
 
     // ---------- Cadastro ----------
@@ -158,13 +176,29 @@ public sealed class SavingsBoxService(
         return SavingsBoxResponse.From(box, account, statement.Balance);
     }
 
-    /// <summary>Encerra de vez. Exige saldo zero, nenhum depósito previsto e nenhuma recorrência em vigor.</summary>
+    /// <summary>Encerra. Exige saldo zero, nenhum depósito previsto e nenhuma recorrência em vigor.</summary>
     public async Task<SavingsBoxResponse> CloseAsync(Guid id, CancellationToken cancellationToken = default)
     {
         var statement = await SavingsBoxStatements.FindAsync(db, id, cancellationToken);
         var upcoming = await db.Recurrences.AnyAsync(r => r.SavingsBoxId == id && r.Status != RecurrenceStatus.Ended, cancellationToken)
             || await db.Transactions.AnyAsync(t => t.DestinationSourceId == id && t.Status == TransactionStatus.Pending, cancellationToken);
-        statement.Close(upcoming, timeProvider.GetUtcNow());
+        db.SavingsBoxClosures.Add(statement.Close(upcoming, timeProvider.GetUtcNow()));
+        await db.SaveChangesAsync(cancellationToken);
+        return SavingsBoxResponse.From(statement.Box, statement.Account, statement.Balance);
+    }
+
+    /// <summary>
+    /// Reabre: volta a aceitar movimentos, edição e estornos. Não cria lançamento, e o encerramento desfeito fica no
+    /// histórico. O nome precisa continuar livre, como ao reativar uma fonte.
+    /// </summary>
+    public async Task<SavingsBoxResponse> ReopenAsync(Guid id, CancellationToken cancellationToken = default)
+    {
+        var statement = await SavingsBoxStatements.FindAsync(db, id, cancellationToken);
+        var closure = await db.SavingsBoxClosures.SingleOrDefaultAsync(c => c.SavingsBoxId == id && c.ReopenedAt == null, cancellationToken)
+            ?? throw new DomainException(SavingsBoxStatement.NotClosedMessage);
+        statement.Reopen(closure, timeProvider.GetUtcNow());
+        await FinancialSourceService.EnsureNameIsFreeAsync(
+            db, statement.Account.Name, exceptId: id, ReopenNameTakenMessage, cancellationToken);
         await db.SaveChangesAsync(cancellationToken);
         return SavingsBoxResponse.From(statement.Box, statement.Account, statement.Balance);
     }

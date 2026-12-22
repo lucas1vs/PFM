@@ -5,7 +5,7 @@ using PFM.Domain.Transactions;
 namespace PFM.Application.SavingsBoxes;
 
 /// <summary>
-/// POST /savings-boxes. Com <c>linkedSourceId</c>, a caixinha é integrada; sem ele, independente. Com saldo inicial, a
+/// POST /savings-boxes. Com <c>linkedSourceId</c>, a caixinha é integrada a essa conta bancária; sem ele, independente. Com saldo inicial, a
 /// origem do dinheiro é obrigatória, para ele não ser contado duas vezes: <c>initialBalanceSourceId</c> (sai dessa fonte;
 /// na integrada, o padrão é a vinculada) ou <c>initialBalanceOutsideSources: true</c> (não está em nenhuma fonte do PFM).
 /// </summary>
@@ -68,6 +68,9 @@ public sealed record SavingsBoxResponse(
         box.Id, account.Name, box.Purpose, box.LinkedSourceId, balance, SavingsGoal.From(box.TargetAmount, balance),
         box.Deadline, account.IsArchived, account.ArchivedAt, box.CreatedAt);
 }
+
+/// <summary>Um encerramento do histórico. Em vigor se <c>ReopenedAt</c> é <c>null</c>.</summary>
+public sealed record SavingsBoxClosureResponse(DateTimeOffset ClosedAt, DateTimeOffset? ReopenedAt);
 
 /// <summary>Resultado de uma movimentação: o lançamento criado e como a caixinha ficou (na transferência, também a de destino).</summary>
 public sealed record SavingsOperationResponse(Guid TransactionId, SavingsBoxResponse Box, SavingsBoxResponse? DestinationBox);

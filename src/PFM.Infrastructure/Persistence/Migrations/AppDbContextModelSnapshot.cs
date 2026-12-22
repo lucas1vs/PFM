@@ -16,7 +16,7 @@ partial class AppDbContextModelSnapshot : ModelSnapshot
     // If you encounter a merge conflict in the line below, it means you need to
     // discard one of the migration branches and recreate its migrations on top of
     // the other branch. See https://aka.ms/efcore-docs-migrations-conflicts for more info.
-    public override string LastMigrationId => "20261222151328_AddSavingsBoxes";
+    public override string LastMigrationId => "20261222205206_AddSavingsBoxes";
 
     protected override void BuildModel(ModelBuilder modelBuilder)
     {
@@ -1067,6 +1067,35 @@ partial class AppDbContextModelSnapshot : ModelSnapshot
                     });
             });
 
+        modelBuilder.Entity("PFM.Domain.SavingsBoxes.SavingsBoxClosure", b =>
+            {
+                b.Property<Guid>("Id")
+                    .HasColumnType("uniqueidentifier");
+
+                b.Property<DateTimeOffset>("CreatedAt")
+                    .HasColumnType("datetimeoffset");
+
+                b.Property<DateTimeOffset?>("ReopenedAt")
+                    .HasColumnType("datetimeoffset");
+
+                b.Property<Guid>("SavingsBoxId")
+                    .HasColumnType("uniqueidentifier");
+
+                b.Property<Guid>("UserId")
+                    .IsConcurrencyToken()
+                    .HasColumnType("uniqueidentifier");
+
+                b.HasKey("Id");
+
+                b.HasIndex("SavingsBoxId")
+                    .IsUnique()
+                    .HasFilter("[ReopenedAt] IS NULL");
+
+                b.HasIndex("UserId", "SavingsBoxId");
+
+                b.ToTable("SavingsBoxClosures");
+            });
+
         modelBuilder.Entity("PFM.Domain.Transactions.Transaction", b =>
             {
                 b.Property<Guid>("Id")
@@ -1646,6 +1675,23 @@ partial class AppDbContextModelSnapshot : ModelSnapshot
                     .HasPrincipalKey("UserId", "Id")
                     .OnDelete(DeleteBehavior.Restrict)
                     .HasConstraintName("FK_SavingsBoxes_Transactions_UserId_OpeningTransactionId");
+            });
+
+        modelBuilder.Entity("PFM.Domain.SavingsBoxes.SavingsBoxClosure", b =>
+            {
+                b.HasOne("PFM.Infrastructure.Identity.AppUser", null)
+                    .WithMany()
+                    .HasForeignKey("UserId")
+                    .OnDelete(DeleteBehavior.Restrict)
+                    .IsRequired();
+
+                b.HasOne("PFM.Domain.SavingsBoxes.SavingsBox", null)
+                    .WithMany()
+                    .HasForeignKey("UserId", "SavingsBoxId")
+                    .HasPrincipalKey("UserId", "Id")
+                    .OnDelete(DeleteBehavior.Restrict)
+                    .IsRequired()
+                    .HasConstraintName("FK_SavingsBoxClosures_SavingsBoxes_UserId_SavingsBoxId");
             });
 
         modelBuilder.Entity("PFM.Domain.Transactions.Transaction", b =>

@@ -88,11 +88,13 @@ public sealed class SavingsBoxTests
     {
         const string message = "Esta caixinha só movimenta com a fonte vinculada a ela.";
         var box = Box(_bank, (0, 100m));
+        var otherBank = FinancialSource.Create(UserId, "Outro banco", FinancialSourceType.BankAccount, Now);
 
+        AssertRule(() => Transaction.CreateDeposit(box, otherBank, 1m, Today, null, false, Today, Now), message);
         AssertRule(() => Transaction.CreateDeposit(box, _wallet, 1m, Today, null, false, Today, Now), message);
         AssertRule(() => Transaction.CreateWithdrawal(box, _wallet, 1m, Today, null, Today, Now), message);
         Transaction.CreateDeposit(box, _bank, 1m, Today, null, false, Today, Now);
-        Transaction.CreateTransferBetweenBoxes(box, Box(_wallet), 1m, Today, null, Today, Now);
+        Transaction.CreateTransferBetweenBoxes(box, Box(otherBank), 1m, Today, null, Today, Now);
     }
 
     [Fact]
@@ -163,6 +165,36 @@ public sealed class SavingsBoxTests
         AssertRule(() => Transaction.CreateWithdrawal(box, _bank, 1m, Today, null, Today, Now), SavingsBoxStatement.ClosedMessage);
         AssertRule(() => Transaction.CreateTransferBetweenBoxes(Box(null, (0, 5m)), box, 1m, Today, null, Today, Now), SavingsBoxStatement.ClosedMessage);
         AssertRule(() => Recurrence.CreateDeposit(box, _bank, 1m, null, RecurrenceFrequency.Monthly, Today, null, Today, Now), SavingsBoxStatement.ClosedMessage);
+    }
+
+    [Fact]
+    public void Reabrir_SoAEncerrada_GuardaAsDatas_ENaoMudaOSaldo()
+    {
+        var box = Box(null, (3, 10m), (0, -10m));
+        var closure = box.Close(false, Now);
+        AssertRule(() => box.Reopen(Box().Close(false, Now), Now), "Este não é o encerramento atual da caixinha.");
+        Assert.True(box.IsClosed);
+
+        box.Reopen(closure, Now.AddDays(2));
+        Assert.Equal((false, 0m, 2), (box.IsClosed, box.Balance, box.Box.OperationCount));
+        Assert.Equal((box.Box.Id, Now, Now.AddDays(2)), (closure.SavingsBoxId, closure.CreatedAt, closure.ReopenedAt!.Value));
+        AssertRule(() => box.Reopen(closure, Now), SavingsBoxStatement.NotClosedMessage);
+        Transaction.CreateDeposit(box, _bank, 1m, Today, null, false, Today, Now);
+
+        box.Close(false, Now.AddDays(3));
+        AssertRule(() => box.Reopen(closure, Now), "Este não é o encerramento atual da caixinha."); // já foi desfeito
+    }
+
+    [Theory]
+    [InlineData(FinancialSourceType.MealVoucher)]
+    [InlineData(FinancialSourceType.FoodVoucher)]
+    [InlineData(FinancialSourceType.TransportVoucher)]
+    [InlineData(FinancialSourceType.Cash)]
+    [InlineData(FinancialSourceType.Other)]
+    public void Integrada_SoComContaBancaria(FinancialSourceType type)
+    {
+        var source = FinancialSource.Create(UserId, "Outra fonte", type, Now);
+        AssertRule(() => Box(source), SavingsBox.LinkOnlyToBankAccountMessage);
     }
 
     [Fact]
