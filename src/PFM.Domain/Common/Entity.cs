@@ -19,4 +19,11 @@ public abstract class Entity
         Id = Guid.CreateVersion7();
         CreatedAt = createdAt.ToUniversalTime();
     }
+
+    /// <summary>Para a entidade que divide o id com outra (relação um para um).</summary>
+    protected Entity(Guid id, DateTimeOffset createdAt)
+    {
+        Id = id;
+        CreatedAt = createdAt.ToUniversalTime();
+    }
 }

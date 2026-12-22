@@ -11,6 +11,7 @@ using PFM.Domain.Common;
 using PFM.Domain.CreditCards;
 using PFM.Domain.InstallmentPlans;
 using PFM.Domain.Recurrences;
+using PFM.Domain.SavingsBoxes;
 using PFM.Domain.Transactions;
 using PFM.Infrastructure.Identity;
 
@@ -63,6 +64,10 @@ public sealed class AppDbContext(DbContextOptions<AppDbContext> options, ICurren
     public DbSet<InstallmentPayment> InstallmentPayments => Set<InstallmentPayment>();
 
     public DbSet<InstallmentChange> InstallmentChanges => Set<InstallmentChange>();
+
+    public DbSet<SavingsBox> SavingsBoxes => Set<SavingsBox>();
+
+    public DbSet<SavingsBoxClosure> SavingsBoxClosures => Set<SavingsBoxClosure>();
 
     public DbSet<Budget> Budgets => Set<Budget>();
 
@@ -119,6 +124,7 @@ public sealed class AppDbContext(DbContextOptions<AppDbContext> options, ICurren
         EnsureTransactionChangesAreAllowed();
         EnsureCardEntriesAreConsistent();
         EnsureInstallmentPlansAreConsistent();
+        EnsureSavingsBoxesAreConsistent();
         EnsureBudgetHistoryIsPreserved();
         var categoryIds = TransactionCategoryIdsToCheck();
         EnsureTransactionCategoriesAreVisible(categoryIds, categoryIds.Count == 0 ? [] : VisibleCategoryIds(categoryIds).ToList());
@@ -135,6 +141,7 @@ public sealed class AppDbContext(DbContextOptions<AppDbContext> options, ICurren
         EnsureTransactionChangesAreAllowed();
         EnsureCardEntriesAreConsistent();
         EnsureInstallmentPlansAreConsistent();
+        EnsureSavingsBoxesAreConsistent();
         EnsureBudgetHistoryIsPreserved();
         var categoryIds = TransactionCategoryIdsToCheck();
         EnsureTransactionCategoriesAreVisible(categoryIds, categoryIds.Count == 0 ? [] : await VisibleCategoryIds(categoryIds).ToListAsync(cancellationToken));
@@ -318,6 +325,31 @@ public sealed class AppDbContext(DbContextOptions<AppDbContext> options, ICurren
         }
     }
 
+    /// <summary>
+    /// Segunda barreira para as caixinhas: o tipo de uma fonte nunca muda, a caixinha e a fonte dela nascem juntas, nenhuma
+    /// das duas é apagada, e o vínculo e o saldo inicial ficam como nasceram. Os encerramentos só ganham a data de reabertura.
+    /// </summary>
+    private void EnsureSavingsBoxesAreConsistent()
+    {
+        if (ChangesOutside<SavingsBox>(nameof(SavingsBox.Purpose), nameof(SavingsBox.TargetAmount), nameof(SavingsBox.Deadline),
+                nameof(SavingsBox.OperationCount))
+            || ChangesOutside<SavingsBoxClosure>(nameof(SavingsBoxClosure.ReopenedAt))
+            || ChangeTracker.Entries<FinancialSource>().Any(e =>
+                (e.State == EntityState.Modified && e.Property(s => s.Type).IsModified)
+                || (e.State == EntityState.Deleted && e.Entity.IsSavingsBox)))
+        {
+            throw new DomainException("O vínculo, o saldo inicial e os encerramentos de uma caixinha não podem ser alterados, e ela não pode ser apagada.");
+        }
+
+        var boxes = ChangeTracker.Entries<SavingsBox>().Where(e => e.State == EntityState.Added).Select(e => e.Entity.Id).ToHashSet();
+        var accounts = ChangeTracker.Entries<FinancialSource>()
+            .Where(e => e.State == EntityState.Added && e.Entity.IsSavingsBox).Select(e => e.Entity.Id);
+        if (!boxes.SetEquals(accounts))
+        {
+            throw new DomainException("A caixinha e a fonte dela precisam ser gravadas juntas.");
+        }
+    }
+
     /// <summary>Fechamentos de orçamento são histórico: só ganham a data de reabertura. O orçamento nunca é apagado.</summary>
     private void EnsureBudgetHistoryIsPreserved()
     {
@@ -355,7 +387,8 @@ public sealed class AppDbContext(DbContextOptions<AppDbContext> options, ICurren
         // A categoria de uma recorrência segue a mesma regra (FK simples, dono conferido aqui).
         var fromRecurrences = ChangeTracker.Entries<Recurrence>()
             .Where(e => e.State == EntityState.Added || (e.State == EntityState.Modified && e.Property(r => r.CategoryId).IsModified))
-            .Select(e => e.Entity.CategoryId);
+            .Select(e => e.Entity.CategoryId)
+            .OfType<Guid>();
 
         var fromPurchases = ChangeTracker.Entries<CardPurchase>()
             .Where(e => e.State == EntityState.Added || (e.State == EntityState.Modified && e.Property(p => p.CategoryId).IsModified))

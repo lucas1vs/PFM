@@ -12,12 +12,17 @@ namespace PFM.Domain.Transactions;
 /// </summary>
 internal static class EntryRules
 {
-    /// <summary>Fonte do usuário e utilizável em lançamentos novos.</summary>
+    /// <summary>Fonte comum do usuário (não uma caixinha) e utilizável em lançamentos novos.</summary>
     public static void EnsureSourceUsable(Guid userId, FinancialSource source)
     {
         if (source.UserId != userId)
         {
             throw new DomainException("A fonte financeira não pertence ao usuário.");
+        }
+
+        if (source.IsSavingsBox)
+        {
+            throw new DomainException("Caixinha só é movimentada por depósito, retirada ou transferência entre caixinhas.");
         }
 
         EnsureUsable(source);

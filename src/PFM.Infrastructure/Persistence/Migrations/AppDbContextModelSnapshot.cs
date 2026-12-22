@@ -16,7 +16,7 @@ partial class AppDbContextModelSnapshot : ModelSnapshot
     // If you encounter a merge conflict in the line below, it means you need to
     // discard one of the migration branches and recreate its migrations on top of
     // the other branch. See https://aka.ms/efcore-docs-migrations-conflicts for more info.
-    public override string LastMigrationId => "20261222134241_AddInstallmentPlansAndBudgets";
+    public override string LastMigrationId => "20261222205206_AddSavingsBoxes";
 
     protected override void BuildModel(ModelBuilder modelBuilder)
     {
@@ -892,7 +892,7 @@ partial class AppDbContextModelSnapshot : ModelSnapshot
                     .HasPrecision(18, 2)
                     .HasColumnType("decimal(18,2)");
 
-                b.Property<Guid>("CategoryId")
+                b.Property<Guid?>("CategoryId")
                     .HasColumnType("uniqueidentifier");
 
                 b.Property<DateTimeOffset>("CreatedAt")
@@ -918,6 +918,9 @@ partial class AppDbContextModelSnapshot : ModelSnapshot
 
                 b.Property<DateTimeOffset?>("PausedAt")
                     .HasColumnType("datetimeoffset");
+
+                b.Property<Guid?>("SavingsBoxId")
+                    .HasColumnType("uniqueidentifier");
 
                 b.Property<Guid>("SourceId")
                     .HasColumnType("uniqueidentifier");
@@ -951,6 +954,8 @@ partial class AppDbContextModelSnapshot : ModelSnapshot
 
                 b.HasIndex("CategoryId");
 
+                b.HasIndex("UserId", "SavingsBoxId");
+
                 b.HasIndex("UserId", "SourceId");
 
                 b.ToTable("Recurrences", t =>
@@ -963,7 +968,9 @@ partial class AppDbContextModelSnapshot : ModelSnapshot
 
                         t.HasCheckConstraint("CK_Recurrences_Status", "[Status] IN ('Active', 'Paused', 'Ended')");
 
-                        t.HasCheckConstraint("CK_Recurrences_Type", "[Type] IN ('Income', 'Expense')");
+                        t.HasCheckConstraint("CK_Recurrences_Target", "([Type] IN ('Income', 'Expense') AND [CategoryId] IS NOT NULL AND [SavingsBoxId] IS NULL) OR ([Type] = 'Transfer' AND [CategoryId] IS NULL AND [SavingsBoxId] IS NOT NULL)");
+
+                        t.HasCheckConstraint("CK_Recurrences_Type", "[Type] IN ('Income', 'Expense', 'Transfer')");
                     });
             });
 
@@ -1007,6 +1014,86 @@ partial class AppDbContextModelSnapshot : ModelSnapshot
                 b.HasIndex("UserId", "TransactionId");
 
                 b.ToTable("RecurrenceOccurrences");
+            });
+
+        modelBuilder.Entity("PFM.Domain.SavingsBoxes.SavingsBox", b =>
+            {
+                b.Property<Guid>("Id")
+                    .HasColumnType("uniqueidentifier");
+
+                b.Property<DateTimeOffset>("CreatedAt")
+                    .HasColumnType("datetimeoffset");
+
+                b.Property<DateOnly?>("Deadline")
+                    .HasColumnType("date");
+
+                b.Property<Guid?>("LinkedSourceId")
+                    .HasColumnType("uniqueidentifier");
+
+                b.Property<Guid?>("OpeningTransactionId")
+                    .HasColumnType("uniqueidentifier");
+
+                b.Property<int>("OperationCount")
+                    .HasColumnType("int");
+
+                b.Property<string>("Purpose")
+                    .HasMaxLength(200)
+                    .HasColumnType("nvarchar(200)");
+
+                b.Property<decimal?>("TargetAmount")
+                    .HasPrecision(18, 2)
+                    .HasColumnType("decimal(18,2)");
+
+                b.Property<Guid>("UserId")
+                    .IsConcurrencyToken()
+                    .HasColumnType("uniqueidentifier");
+
+                b.Property<byte[]>("Version")
+                    .IsConcurrencyToken()
+                    .ValueGeneratedOnAddOrUpdate()
+                    .HasColumnType("rowversion");
+
+                b.HasKey("Id");
+
+                b.HasIndex("UserId", "LinkedSourceId");
+
+                b.HasIndex("UserId", "OpeningTransactionId");
+
+                b.ToTable("SavingsBoxes", t =>
+                    {
+                        t.HasCheckConstraint("CK_SavingsBoxes_LinkedSource", "[LinkedSourceId] IS NULL OR [LinkedSourceId] <> [Id]");
+
+                        t.HasCheckConstraint("CK_SavingsBoxes_TargetAmount", "[TargetAmount] IS NULL OR [TargetAmount] > 0");
+                    });
+            });
+
+        modelBuilder.Entity("PFM.Domain.SavingsBoxes.SavingsBoxClosure", b =>
+            {
+                b.Property<Guid>("Id")
+                    .HasColumnType("uniqueidentifier");
+
+                b.Property<DateTimeOffset>("CreatedAt")
+                    .HasColumnType("datetimeoffset");
+
+                b.Property<DateTimeOffset?>("ReopenedAt")
+                    .HasColumnType("datetimeoffset");
+
+                b.Property<Guid>("SavingsBoxId")
+                    .HasColumnType("uniqueidentifier");
+
+                b.Property<Guid>("UserId")
+                    .IsConcurrencyToken()
+                    .HasColumnType("uniqueidentifier");
+
+                b.HasKey("Id");
+
+                b.HasIndex("SavingsBoxId")
+                    .IsUnique()
+                    .HasFilter("[ReopenedAt] IS NULL");
+
+                b.HasIndex("UserId", "SavingsBoxId");
+
+                b.ToTable("SavingsBoxClosures");
             });
 
         modelBuilder.Entity("PFM.Domain.Transactions.Transaction", b =>
@@ -1511,14 +1598,20 @@ partial class AppDbContextModelSnapshot : ModelSnapshot
                 b.HasOne("PFM.Domain.Categories.Category", null)
                     .WithMany()
                     .HasForeignKey("CategoryId")
-                    .OnDelete(DeleteBehavior.Restrict)
-                    .IsRequired();
+                    .OnDelete(DeleteBehavior.Restrict);
 
                 b.HasOne("PFM.Infrastructure.Identity.AppUser", null)
                     .WithMany()
                     .HasForeignKey("UserId")
                     .OnDelete(DeleteBehavior.Restrict)
                     .IsRequired();
+
+                b.HasOne("PFM.Domain.SavingsBoxes.SavingsBox", null)
+                    .WithMany()
+                    .HasForeignKey("UserId", "SavingsBoxId")
+                    .HasPrincipalKey("UserId", "Id")
+                    .OnDelete(DeleteBehavior.Restrict)
+                    .HasConstraintName("FK_Recurrences_SavingsBoxes_UserId_SavingsBoxId");
 
                 b.HasOne("PFM.Domain.Accounts.FinancialSource", null)
                     .WithMany()
@@ -1551,6 +1644,54 @@ partial class AppDbContextModelSnapshot : ModelSnapshot
                     .HasPrincipalKey("UserId", "Id")
                     .OnDelete(DeleteBehavior.Restrict)
                     .HasConstraintName("FK_RecurrenceOccurrences_Transactions_UserId_TransactionId");
+            });
+
+        modelBuilder.Entity("PFM.Domain.SavingsBoxes.SavingsBox", b =>
+            {
+                b.HasOne("PFM.Infrastructure.Identity.AppUser", null)
+                    .WithMany()
+                    .HasForeignKey("UserId")
+                    .OnDelete(DeleteBehavior.Restrict)
+                    .IsRequired();
+
+                b.HasOne("PFM.Domain.Accounts.FinancialSource", null)
+                    .WithOne()
+                    .HasForeignKey("PFM.Domain.SavingsBoxes.SavingsBox", "UserId", "Id")
+                    .HasPrincipalKey("PFM.Domain.Accounts.FinancialSource", "UserId", "Id")
+                    .OnDelete(DeleteBehavior.Restrict)
+                    .IsRequired()
+                    .HasConstraintName("FK_SavingsBoxes_FinancialSources_UserId_Id");
+
+                b.HasOne("PFM.Domain.Accounts.FinancialSource", null)
+                    .WithMany()
+                    .HasForeignKey("UserId", "LinkedSourceId")
+                    .HasPrincipalKey("UserId", "Id")
+                    .OnDelete(DeleteBehavior.Restrict)
+                    .HasConstraintName("FK_SavingsBoxes_FinancialSources_UserId_LinkedSourceId");
+
+                b.HasOne("PFM.Domain.Transactions.Transaction", null)
+                    .WithMany()
+                    .HasForeignKey("UserId", "OpeningTransactionId")
+                    .HasPrincipalKey("UserId", "Id")
+                    .OnDelete(DeleteBehavior.Restrict)
+                    .HasConstraintName("FK_SavingsBoxes_Transactions_UserId_OpeningTransactionId");
+            });
+
+        modelBuilder.Entity("PFM.Domain.SavingsBoxes.SavingsBoxClosure", b =>
+            {
+                b.HasOne("PFM.Infrastructure.Identity.AppUser", null)
+                    .WithMany()
+                    .HasForeignKey("UserId")
+                    .OnDelete(DeleteBehavior.Restrict)
+                    .IsRequired();
+
+                b.HasOne("PFM.Domain.SavingsBoxes.SavingsBox", null)
+                    .WithMany()
+                    .HasForeignKey("UserId", "SavingsBoxId")
+                    .HasPrincipalKey("UserId", "Id")
+                    .OnDelete(DeleteBehavior.Restrict)
+                    .IsRequired()
+                    .HasConstraintName("FK_SavingsBoxClosures_SavingsBoxes_UserId_SavingsBoxId");
             });
 
         modelBuilder.Entity("PFM.Domain.Transactions.Transaction", b =>

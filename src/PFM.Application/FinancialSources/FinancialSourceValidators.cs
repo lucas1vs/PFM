@@ -13,7 +13,8 @@ internal sealed class CreateFinancialSourceRequestValidator : AbstractValidator<
         RuleFor(r => r.Type)
             .Cascade(CascadeMode.Stop)
             .NotNull().WithMessage("Tipo é obrigatório.")
-            .IsInEnum().WithMessage("Tipo inválido.");
+            .IsInEnum().WithMessage("Tipo inválido.")
+            .NotEqual(FinancialSourceType.SavingsBox).WithMessage("Caixinha é criada na rota própria (/savings-boxes).");
     }
 }
 

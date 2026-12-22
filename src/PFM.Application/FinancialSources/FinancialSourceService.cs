@@ -10,7 +10,7 @@ namespace PFM.Application.FinancialSources;
 /// <summary>
 /// Casos de uso das fontes financeiras do usuário autenticado.
 /// O isolamento por usuário vem do AppDbContext (filtro nas consultas e proteção de dono no SaveChanges):
-/// a fonte de outro usuário simplesmente não é encontrada (404).
+/// a fonte de outro usuário simplesmente não é encontrada (404). As caixinhas também não aparecem aqui: têm rotas próprias.
 /// </summary>
 public sealed class FinancialSourceService(
     IAppDbContext db,
@@ -19,13 +19,13 @@ public sealed class FinancialSourceService(
     IValidator<CreateFinancialSourceRequest> createValidator,
     IValidator<RenameFinancialSourceRequest> renameValidator)
 {
-    public const string DuplicateNameMessage = "Já existe uma fonte financeira ativa com esse nome.";
-    public const string UnarchiveNameTakenMessage = "Já existe uma fonte financeira ativa com esse nome. Renomeie esta fonte antes de reativá-la.";
+    public const string DuplicateNameMessage = "Já existe uma fonte financeira ou caixinha ativa com esse nome.";
+    public const string UnarchiveNameTakenMessage = "Já existe uma fonte financeira ou caixinha ativa com esse nome. Renomeie esta fonte antes de reativá-la.";
 
     /// <summary>Fontes do usuário em ordem de nome; as arquivadas só com <paramref name="includeArchived"/>.</summary>
     public async Task<IReadOnlyList<FinancialSourceResponse>> ListAsync(bool includeArchived, CancellationToken cancellationToken = default)
     {
-        var query = db.FinancialSources.AsNoTracking();
+        var query = db.FinancialSources.AsNoTracking().Where(source => source.Type != FinancialSourceType.SavingsBox);
         if (!includeArchived)
         {
             query = query.Where(source => source.ArchivedAt == null);
@@ -55,7 +55,7 @@ public sealed class FinancialSourceService(
         await createValidator.ValidateAndThrowAsync(request, cancellationToken);
 
         var source = FinancialSource.Create(UserId(), request.Name!, request.Type!.Value, timeProvider.GetUtcNow());
-        await EnsureNameIsFreeAsync(source.Name, exceptId: null, DuplicateNameMessage, cancellationToken);
+        await EnsureNameIsFreeAsync(db, source.Name, exceptId: null, DuplicateNameMessage, cancellationToken);
 
         db.FinancialSources.Add(source);
         await db.SaveChangesAsync(cancellationToken);
@@ -71,7 +71,7 @@ public sealed class FinancialSourceService(
         source.Rename(request.Name!);
         if (!source.IsArchived)
         {
-            await EnsureNameIsFreeAsync(source.Name, exceptId: source.Id, DuplicateNameMessage, cancellationToken);
+            await EnsureNameIsFreeAsync(db, source.Name, exceptId: source.Id, DuplicateNameMessage, cancellationToken);
         }
 
         await db.SaveChangesAsync(cancellationToken);
@@ -90,7 +90,7 @@ public sealed class FinancialSourceService(
     {
         var source = await FindAsync(id, cancellationToken);
         source.Unarchive();
-        await EnsureNameIsFreeAsync(source.Name, exceptId: source.Id, UnarchiveNameTakenMessage, cancellationToken);
+        await EnsureNameIsFreeAsync(db, source.Name, exceptId: source.Id, UnarchiveNameTakenMessage, cancellationToken);
         await db.SaveChangesAsync(cancellationToken);
     }
 
@@ -100,15 +100,16 @@ public sealed class FinancialSourceService(
     private async Task<FinancialSource> FindAsync(Guid id, CancellationToken cancellationToken, bool tracking = true)
     {
         var query = tracking ? db.FinancialSources : db.FinancialSources.AsNoTracking();
-        return await query.SingleOrDefaultAsync(source => source.Id == id, cancellationToken) ?? throw new NotFoundException();
+        return await query.SingleOrDefaultAsync(source => source.Id == id && source.Type != FinancialSourceType.SavingsBox, cancellationToken) ?? throw new NotFoundException();
     }
 
     /// <summary>
-    /// Nome único entre as fontes ATIVAS do usuário, sem diferenciar maiúsculas (a coluna usa collation que não
+    /// Nome único entre as fontes e caixinhas ATIVAS do usuário, sem diferenciar maiúsculas (a coluna usa collation que não
     /// diferencia). Arquivadas não contam. Duas requisições simultâneas são barradas pelo índice único filtrado
     /// (também 409).
     /// </summary>
-    private async Task EnsureNameIsFreeAsync(string name, Guid? exceptId, string message, CancellationToken cancellationToken)
+    internal static async Task EnsureNameIsFreeAsync(
+        IAppDbContext db, string name, Guid? exceptId, string message, CancellationToken cancellationToken)
     {
         if (await db.FinancialSources.AnyAsync(source => source.ArchivedAt == null && source.Name == name && source.Id != exceptId, cancellationToken))
         {

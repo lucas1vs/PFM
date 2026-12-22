@@ -29,6 +29,7 @@ internal sealed class FinancialSourceConfiguration : IEntityTypeConfiguration<Fi
         builder.Property(source => source.CreatedAt).IsRequired();
         builder.Property(source => source.ArchivedAt);
         builder.Ignore(source => source.IsArchived);
+        builder.Ignore(source => source.IsSavingsBox);
 
         // Fontes nunca são apagadas; o usuário também não (sem cascade).
         builder.HasOne<AppUser>()

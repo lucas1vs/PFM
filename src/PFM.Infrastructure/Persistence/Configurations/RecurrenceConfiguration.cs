@@ -3,6 +3,7 @@ using Microsoft.EntityFrameworkCore.Metadata.Builders;
 using PFM.Domain.Accounts;
 using PFM.Domain.Categories;
 using PFM.Domain.Recurrences;
+using PFM.Domain.SavingsBoxes;
 using PFM.Domain.Transactions;
 using PFM.Infrastructure.Identity;
 
@@ -13,7 +14,7 @@ namespace PFM.Infrastructure.Persistence.Configurations;
 /// <list type="bullet">
 /// <item>Mesmo dono da recorrência e da fonte: FK composta (UserId, SourceId) para a chave alternativa
 /// (UserId, Id) de FinancialSources, como nos lançamentos.</item>
-/// <item>Só receita ou despesa, valor positivo, frequência e situação válidas, data final depois da inicial.</item>
+/// <item>Só receita, despesa ou depósito em caixinha (com a FK composta para a caixinha do mesmo dono), valor positivo, frequência e situação válidas, data final depois da inicial.</item>
 /// <item>Geração concorrente: <c>Version</c> (rowversion) protege o cursor; a segunda gravação falha inteira.</item>
 /// </list>
 /// A chave alternativa (UserId, Id) é o alvo da FK composta das ocorrências. Nada é apagado: FKs Restrict.
@@ -26,7 +27,9 @@ internal sealed class RecurrenceConfiguration : IEntityTypeConfiguration<Recurre
     {
         builder.ToTable("Recurrences", table =>
         {
-            table.HasCheckConstraint("CK_Recurrences_Type", "[Type] IN ('Income', 'Expense')");
+            table.HasCheckConstraint("CK_Recurrences_Type", "[Type] IN ('Income', 'Expense', 'Transfer')");
+            table.HasCheckConstraint("CK_Recurrences_Target",
+                "([Type] IN ('Income', 'Expense') AND [CategoryId] IS NOT NULL AND [SavingsBoxId] IS NULL) OR ([Type] = 'Transfer' AND [CategoryId] IS NULL AND [SavingsBoxId] IS NOT NULL)");
             table.HasCheckConstraint("CK_Recurrences_Frequency", "[Frequency] IN ('Daily', 'Weekly', 'Monthly', 'Yearly')");
             table.HasCheckConstraint("CK_Recurrences_Status", "[Status] IN ('Active', 'Paused', 'Ended')");
             table.HasCheckConstraint("CK_Recurrences_Amount", "[Amount] > 0");
@@ -64,6 +67,13 @@ internal sealed class RecurrenceConfiguration : IEntityTypeConfiguration<Recurre
         builder.HasOne<Category>()
             .WithMany()
             .HasForeignKey(recurrence => recurrence.CategoryId)
+            .OnDelete(DeleteBehavior.Restrict);
+
+        builder.HasOne<SavingsBox>()
+            .WithMany()
+            .HasForeignKey(recurrence => new { recurrence.UserId, recurrence.SavingsBoxId })
+            .HasPrincipalKey(box => new { box.UserId, box.Id })
+            .HasConstraintName("FK_Recurrences_SavingsBoxes_UserId_SavingsBoxId")
             .OnDelete(DeleteBehavior.Restrict);
 
         builder.HasIndex(recurrence => recurrence.CategoryId);

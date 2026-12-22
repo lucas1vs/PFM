@@ -7,6 +7,7 @@ using PFM.Application.FinancialSources;
 using PFM.Application.InstallmentPlans;
 using PFM.Application.Recurrences;
 using PFM.Application.Reports;
+using PFM.Application.SavingsBoxes;
 using PFM.Application.Transactions;
 
 namespace PFM.Application;
@@ -27,6 +28,7 @@ public static class DependencyInjection
         services.AddScoped<CardInvoiceService>();
         services.AddScoped<InstallmentPlanService>();
         services.AddScoped<BudgetService>();
+        services.AddScoped<SavingsBoxService>();
 
         return services;
     }

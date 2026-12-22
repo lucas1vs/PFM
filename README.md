@@ -1,6 +1,6 @@
 # PFM — Personal Finance Manager
 
-API REST para gestão de finanças pessoais: fontes financeiras (contas, carteiras), categorias, receitas, despesas, transferências, recorrências, cartões de crédito com faturas, parcelamentos fora do cartão e orçamento mensal, com saldo calculado a partir do histórico e isolamento total dos dados de cada usuário.
+API REST para gestão de finanças pessoais: fontes financeiras (contas, carteiras), categorias, receitas, despesas, transferências, recorrências, cartões de crédito com faturas, parcelamentos fora do cartão, orçamento mensal e caixinhas, com saldo calculado a partir do histórico e isolamento total dos dados de cada usuário.
 
 > 🚧 Em desenvolvimento. Este README é atualizado a cada etapa.
 
@@ -35,6 +35,7 @@ tests/
 - Fontes, categorias e cartões são arquivados, nunca apagados; lançamentos são cancelados ou estornados, e compras no cartão, estornadas.
 - Compra no cartão é despesa na data dela; pagar a fatura só tira dinheiro da fonte. A despesa nunca é contada duas vezes.
 - Parcela fora do cartão só vira despesa quando é paga; até lá é um compromisso, e não aparece no resumo mensal. O orçamento só informa: nunca bloqueia uma despesa.
+- Guardar dinheiro numa caixinha é uma transferência, não uma despesa: a soma de fontes e caixinhas não muda.
 
 ## Erros e formato da API
 
@@ -46,18 +47,18 @@ tests/
   | operação não permitida sobre um registro visível (ex.: alterar categoria global) | `403` |
   | registro inexistente ou de outro usuário (inclusive dono forjado: `OwnershipViolationException` ou `DbUpdateConcurrencyException`) | `404`, sem revelar qual dos dois |
   | nome duplicado (checagem do caso de uso, ou erro 2601/2627 nos índices únicos de nome de `FinancialSources`, `Categories` e `CreditCards`) | `409` |
-  | edição simultânea de um registro com versão (`rowversion`: lançamentos, recorrências, cartões, parcelamentos e orçamentos), duas operações ao mesmo tempo no mesmo cartão (inclusive a criação da mesma fatura, índice `IX_CardInvoices_CardId_CycleMonth`), segundo estorno do mesmo lançamento (índice `IX_Transactions_ReversalOfId`) ou geração simultânea da mesma ocorrência (índices `IX_RecurrenceOccurrences_RecurrenceId_ScheduledDate` e `IX_RecurrenceOccurrences_TransactionId`) ou o mesmo mês de orçamento criado ou fechado duas vezes (índices `IX_Budgets_UserId_Month`, `IX_BudgetItems_BudgetId_CategoryId` e `IX_BudgetClosures_BudgetId`) | `409` |
+  | edição simultânea de um registro com versão (`rowversion`: lançamentos, recorrências, cartões, parcelamentos, orçamentos e caixinhas), duas operações ao mesmo tempo no mesmo cartão (inclusive a criação da mesma fatura, índice `IX_CardInvoices_CardId_CycleMonth`), segundo estorno do mesmo lançamento (índice `IX_Transactions_ReversalOfId`) ou geração simultânea da mesma ocorrência (índices `IX_RecurrenceOccurrences_RecurrenceId_ScheduledDate` e `IX_RecurrenceOccurrences_TransactionId`) ou o mesmo mês de orçamento criado ou fechado duas vezes (índices `IX_Budgets_UserId_Month`, `IX_BudgetItems_BudgetId_CategoryId` e `IX_BudgetClosures_BudgetId`) ou a mesma caixinha encerrada duas vezes (índice `IX_SavingsBoxClosures_SavingsBoxId`) | `409` |
   | regra de negócio (ex.: arquivar o que já está arquivado) | `422` com a mensagem da regra |
   | qualquer outro erro | `500` genérico com `traceId` |
 - Índice único de outras tabelas (ex.: e-mail em `AspNetUsers` num cadastro simultâneo) continua `500`: o `/register` nunca revela que um e-mail existe. A lista dos índices que viram `409` é conferida por teste contra o modelo do EF Core.
-- `DbUpdateConcurrencyException`: em entidade sem versão (fontes e categorias, onde o único token é o `UserId`) a falha só acontece com dono forjado e vira `404`; em entidade com `rowversion` (lançamentos, recorrências, cartões, parcelamentos e orçamentos) é edição simultânea de verdade e vira `409` ("recarregue e tente de novo").
+- `DbUpdateConcurrencyException`: em entidade sem versão (fontes e categorias, onde o único token é o `UserId`) a falha só acontece com dono forjado e vira `404`; em entidade com `rowversion` (lançamentos, recorrências, cartões, parcelamentos, orçamentos e caixinhas) é edição simultânea de verdade e vira `409` ("recarregue e tente de novo").
 - Enums trafegam como texto, no JSON (`"BankAccount"`, `"Expense"`) e na query string ou rota (`?kind=Expense`), sem diferenciar maiúsculas; número (`?kind=2`) ou valor inexistente dá `400` com `"Valor inválido."` no campo.
 - Nenhum projeto (Domain, Application, Infrastructure, API) usa operações em lote (`ExecuteUpdate`/`ExecuteDelete`), SQL cru (`FromSql`/`ExecuteSql`/`SqlQuery`) nem `IgnoreQueryFilters()` fora das exceções abaixo: isso contornaria o isolamento por usuário, a proteção de dono e as validações do `SaveChanges`. Um teste de arquitetura lê o IL dos quatro projetos e falha se aparecer uma chamada nova, ou se uma exceção listada deixar de existir. **Exceções ao isolamento** (cada uma com testes próprios):
   - `AppUserManager.AccessFailedAsync` → `ExecuteUpdateAsync`: contagem atômica de tentativas erradas de login (`AspNetUsers` não tem filtro por usuário).
   - `AppDbContext.ParentsQuery` → `IgnoreQueryFilters`: validar a hierarquia de categorias só em operação de sistema (seed das globais); para o usuário, o filtro vale.
 
   Para incluir uma exceção nova: justificativa em `DataAccessArchitectureTests.AllowedExceptions`, testes do comportamento e esta lista.
-- Fora do domínio, lançamento só é criado, editado, confirmado, cancelado ou estornado pelo `TransactionService` (outro teste de arquitetura confere pelo IL). As recorrências, o pagamento de fatura e o de parcela usam os métodos `Prepare*` dele, para não duplicar regra de lançamento.
+- Fora do domínio, lançamento só é criado, editado, confirmado, cancelado ou estornado pelo `TransactionService` (outro teste de arquitetura confere pelo IL). As recorrências, o pagamento de fatura, o de parcela e as caixinhas usam os métodos `Prepare*` dele, para não duplicar regra de lançamento.
 
 
 ## Autenticação
@@ -118,7 +119,8 @@ Contas bancárias, carteira, vales etc. do usuário logado. Todas as rotas exige
 | `POST /api/v1/financial-sources/{id}/unarchive` | `204`; não arquivada: `422`; nome em uso por outra fonte ativa: `409` |
 
 - `type`: `BankAccount`, `Cash`, `MealVoucher` (VR), `FoodVoucher` (VA), `TransportVoucher` (VT) ou `Other`. Definido na criação, não muda.
-- Nome obrigatório, até 100 caracteres (sem espaços nas pontas), único entre as fontes **ativas** do usuário, sem diferenciar maiúsculas → `409`. Arquivar libera o nome: uma fonte nova pode usá-lo, e reativar a antiga com o nome em uso por outra ativa dá `409` (renomeie antes). O índice único do banco é filtrado (`ArchivedAt IS NULL`) e segura também requisições simultâneas.
+- Nome obrigatório, até 100 caracteres (sem espaços nas pontas), único entre as fontes **ativas** do usuário, sem diferenciar maiúsculas → `409`. As caixinhas ativas dividem os mesmos nomes. Arquivar libera o nome: uma fonte nova pode usá-lo, e reativar a antiga com o nome em uso por outra ativa dá `409` (renomeie antes). O índice único do banco é filtrado (`ArchivedAt IS NULL`) e segura também requisições simultâneas.
+- Caixinhas não aparecem nestas rotas, nem podem ser usadas como fonte nas outras: têm rotas próprias (ver "Caixinhas e reservas").
 - Não há `DELETE`: fontes são arquivadas e podem ser reativadas. Arquivar preserva o histórico (nada é apagado ou alterado além de `archivedAt`), e a fonte arquivada continua consultável e pode ser renomeada.
 - Fonte arquivada não recebe movimentações novas (`FinancialSource.IsUsableForNewEntries()`, no domínio). Cancelar e estornar lançamentos dela continuam permitidos; confirmar previsto, não.
 - **Saldo** (`balance`, em toda resposta de fonte, e a rota `/balance`): não é armazenado, é somado no banco a cada consulta. Só lançamentos confirmados entram: receita e ajuste somam; despesa e transferência subtraem na origem; transferência soma no destino; pagamento de fatura subtrai na fonte que pagou (a compra no cartão não mexe em saldo nenhum); o estorno inverte o sinal. Pode ser negativo, e a fonte arquivada mantém o saldo. Data futura dá o saldo de hoje (previsto não entra).
@@ -213,7 +215,8 @@ Receitas e despesas que se repetem (salário, aluguel, assinaturas). Cada data d
 | `POST .../occurrences/{occurrenceId}/confirm` · `/cancel` · `/skip` | `200` (ignorar cancela o previsto e marca a ocorrência) |
 | `POST /api/v1/recurrences/{id}/skips` | `{ date }` → `201`: ignora uma data futura antes de ela ser gerada |
 
-- **Tipos e frequências:** só `Income` ou `Expense` (categoria do mesmo tipo, sua ou global, ativa); `Daily`, `Weekly`, `Monthly`, `Yearly`, sempre contadas a partir da data inicial (dia 31 vira o último dia dos meses curtos; 29/02 vira 28/02 nos anos não bissextos, sem "andar" nos meses seguintes).
+- **Depósito em caixinha:** é uma recorrência do tipo `Transfer`, criada em `/savings-boxes/{id}/recurring-deposits` e gerida por estas rotas. Vem com `savingsBoxId` e sem categoria.
+- **Tipos e frequências:** nesta rota, só `Income` ou `Expense` (categoria do mesmo tipo, sua ou global, ativa); `Daily`, `Weekly`, `Monthly`, `Yearly`, sempre contadas a partir da data inicial (dia 31 vira o último dia dos meses curtos; 29/02 vira 28/02 nos anos não bissextos, sem "andar" nos meses seguintes).
 - **Janela:** cada geração cria as atrasadas desde a data inicial válida (até 1 ano no passado, respeitando pausas e data final) e as próximas até hoje + 29 dias, como previstas. Atrasada continua prevista até o usuário confirmar. Cada data tem no máximo uma ocorrência (índice único), e uma data já processada nunca é gerada de novo, nem depois de ignorada ou cancelada.
 - **Datas:** a ocorrência guarda a data programada (fixa); o lançamento tem a data financeira (`date`), que é a que o saldo e o resumo mensal usam. Confirmar não muda a data; a tabela de lançamentos não ganhou colunas.
 - **Previstas já geradas nunca mudam sozinhas.** Só com `applyToPending` (editar) ou `cancelPending` (pausar/encerrar), e só as elegíveis: ainda previstas, com data programada a partir de hoje e sem edição individual (o lançamento está como a regra o gerou).
@@ -322,6 +325,44 @@ Limites por categoria de despesa, em percentual da renda ou valor fixo, comparad
 - **Nada se repete sozinho**, e consultar não grava nada. Dá para planejar até 12 meses à frente.
 - **No banco:** tabelas `Budgets` (uma linha por usuário e mês), `BudgetItems`, `BudgetClosures` (no máximo um em vigor) e `BudgetClosureItems`. Duas alterações simultâneas: a segunda dá `409`.
 
+## Caixinhas e reservas
+
+Dinheiro separado para uma reserva, um objetivo ou uma compra, com meta e prazo opcionais. Prefixo: `/api/v1/savings-boxes`. Todas as rotas exigem login (e `X-CSRF-TOKEN` nas que alteram dados); de outro usuário dá `404`.
+
+| Rota | Corpo e resposta |
+|---|---|
+| `GET ?includeClosed=` · `GET /{id}` | `200`, com `balance` e, se houver meta, `goal` (percentual, quanto falta e se foi atingida) |
+| `POST` | `{ name, purpose?, targetAmount?, deadline?, linkedSourceId?, initialBalance?, initialBalanceSourceId?, initialBalanceOutsideSources?, initialBalanceDate? }` → `201` |
+| `PATCH /{id}` | `{ name?, purpose?, targetAmount?, removeTarget?, deadline?, removeDeadline? }` → `200`; o saldo e o vínculo não mudam por aqui |
+| `POST /{id}/deposits` | `{ amount, sourceId?, date?, description? }` → `201` |
+| `POST /{id}/withdrawals` | `{ amount?, sourceId?, date?, description? }` → `201`; sem `amount`, retira tudo |
+| `POST /{id}/transfers` | `{ destinationBoxId, amount?, date?, description? }` → `201`; sem `amount`, transfere tudo |
+| `GET /{id}/movements?from=&to=&page=&pageSize=` | `200` paginado, do mais recente para o mais antigo; valor positivo entra, negativo sai |
+| `POST /{id}/close` · `POST /{id}/reopen` | `200` |
+| `GET /{id}/closures` | `200`, encerramentos do mais recente para o mais antigo, cada um com a data de reabertura |
+| `GET` · `POST /{id}/recurring-deposits` | lista, ou cria com `{ amount, sourceId?, frequency, startDate, endDate?, description? }` → `201` |
+
+| Operação | Receita ou despesa | Saldo da fonte | Saldo da caixinha | Fontes + caixinhas |
+|---|---|---|---|---|
+| Depósito | não muda | desce | sobe | não muda |
+| Retirada | não muda | sobe | desce | não muda |
+| Transferência entre caixinhas | não muda | não muda | uma desce, a outra sobe | não muda |
+| Saldo inicial vindo de uma fonte | não muda | desce | sobe | não muda |
+| Saldo inicial de fora das fontes | não muda | não muda | sobe | sobe: o dinheiro ainda não estava registrado |
+
+- **Independente ou integrada:** sem `linkedSourceId`, a fonte é escolhida (e obrigatória) em cada depósito e retirada. Com ele, só a fonte vinculada movimenta a caixinha, e ela precisa ser uma conta bancária ativa (`BankAccount`; outro tipo dá `422`), e o vínculo não muda. As duas transferem para outras caixinhas. Não há integração bancária.
+- **Saldo inicial** exige a origem, para o mesmo dinheiro não ser contado duas vezes: uma fonte (na integrada, a vinculada é o padrão) ou `initialBalanceOutsideSources: true`, para o que ainda não está em nenhuma fonte.
+- **Movimentos são lançamentos comuns:** uma transferência, ou um ajuste no saldo inicial de fora. Aparecem em `/transactions`, e o estorno é o de lá (`POST /transactions/{id}/reverse`).
+- **O saldo nunca fica negativo, em nenhum dia:** retirada, transferência ou estorno que deixaria negativo o dia dela, ou um seguinte, dá `422`.
+- **Encerrar** exige saldo zero, nenhum depósito previsto e nenhuma recorrência em vigor. O histórico continua disponível, o nome fica livre, e nada movimenta a caixinha enquanto ela estiver encerrada.
+- **Reabrir** só muda a situação: não cria lançamento nem altera o saldo. O encerramento desfeito fica em `closures`, com as duas datas. Aberta dá `422`; nome já usado por outra ativa dá `409`.
+- **Estornar um movimento de caixinha encerrada** exige reabrir antes (`422` até lá). O estorno direto deixaria dinheiro numa caixinha encerrada, que não se movimenta; assim, encerrada tem sempre saldo zero. Depois de reabrir, valem as regras de qualquer estorno: uma vez só, ligado ao original por `reversalOfId`, sem deixar o saldo negativo.
+- **Fonte vinculada arquivada** trava depósito e retirada. O dinheiro continua podendo ir para outra caixinha.
+- **Depósito recorrente:** nasce previsto e só move dinheiro quando é confirmado. Geração, pausa, edição e encerramento são os de "Recorrências".
+- **Concorrência:** toda operação que muda o saldo atualiza a versão da caixinha (`rowversion`) na mesma gravação. De duas ao mesmo tempo, a segunda dá `409` e não grava nada.
+- **No banco:** tabela `SavingsBoxes`, com o mesmo id da fonte (`FinancialSources`, tipo `SavingsBox`) que guarda o nome, a situação e o dinheiro. FKs compostas garantem o mesmo dono da fonte vinculada, do saldo inicial, da recorrência e dos encerramentos (`SavingsBoxClosures`, só com inclusão e data de reabertura).
+- **Desfazer a migration `AddSavingsBoxes`:** com qualquer caixinha cadastrada, ela para com erro antes de alterar o banco. `scripts/sql/release-savings-boxes.sql` faz o tratamento explícito: transforma as caixinhas em fontes comuns, sem mexer em lançamentos nem saldos (o que se perde está no próprio script). Se for gerar o SQL da reversão com `dotnet ef migrations script`, rode com `sqlcmd -b`, para parar no erro.
+
 ## Requisitos pendentes (obrigatórios)
 
 - **Autenticação — próximos passos:** recuperação e troca de senha; MFA por app autenticador (opcional, além do código por e-mail); serviço de e-mail de produção; envio de e-mail em segundo plano (hoje o envio acontece durante a requisição, e o tempo de resposta pode variar); checagem de senha vazada (ex.: Have I Been Pwned, k-anonymity); Data Protection de produção (chaves em volume persistente e protegidas por certificado, ver "Publicação"); cache distribuído para o limite de reenvio se houver mais de uma instância.
@@ -388,4 +429,6 @@ Em Development nada disso é exigido; fora dele a API **não sobe** se faltar al
 - [x] Recorrências (receitas e despesas que se repetem)
 - [x] Cartões de crédito e faturas
 - [x] Parcelamentos fora do cartão, orçamento mensal e relatórios de despesas
+- [x] Caixinhas e reservas, com depósito recorrente
+- [ ] Patrimônio líquido (fontes, caixinhas, faturas e parcelamentos)
 - [x] CI com GitHub Actions
