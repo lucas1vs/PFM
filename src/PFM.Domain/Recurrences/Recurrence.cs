@@ -1,12 +1,13 @@
 using PFM.Domain.Accounts;
 using PFM.Domain.Categories;
 using PFM.Domain.Common;
+using PFM.Domain.SavingsBoxes;
 using PFM.Domain.Transactions;
 
 namespace PFM.Domain.Recurrences;
 
 /// <summary>
-/// Configuração de uma receita ou despesa que se repete. Não é um lançamento: as ocorrências viram lançamentos
+/// Configuração de uma receita, despesa ou depósito em caixinha que se repete. Não é um lançamento: as ocorrências viram lançamentos
 /// previstos comuns (<see cref="Transaction"/>), criados pelo mesmo caminho do cadastro manual.
 /// <list type="bullet">
 /// <item>As datas saem da data inicial (âncora) e da frequência (<see cref="RecurrenceSchedule"/>).</item>
@@ -24,6 +25,8 @@ public sealed class Recurrence : Entity, IUserOwned
     public const string EndedIsFinalMessage = "Recorrência encerrada não pode ser alterada.";
 
     public const string OnlyIncomeOrExpenseMessage = "Recorrência só pode ser de receita ou despesa.";
+
+    public const string DepositHasNoCategoryMessage = "Depósito em caixinha não tem categoria: não é receita nem despesa.";
 
     public const string StartTooOldMessage = "A data inicial pode ser no máximo 1 ano antes de hoje.";
 
@@ -44,7 +47,11 @@ public sealed class Recurrence : Entity, IUserOwned
 
     public Guid SourceId { get; private set; }
 
-    public Guid CategoryId { get; private set; }
+    /// <summary>Categoria da receita ou despesa; <c>null</c> no depósito em caixinha.</summary>
+    public Guid? CategoryId { get; private set; }
+
+    /// <summary>Caixinha que recebe o depósito (tipo <see cref="TransactionType.Transfer"/>); <c>null</c> nos outros. Não muda.</summary>
+    public Guid? SavingsBoxId { get; private set; }
 
     public RecurrenceFrequency Frequency { get; private set; }
 
@@ -89,11 +96,31 @@ public sealed class Recurrence : Entity, IUserOwned
         }
 
         var recurrence = new Recurrence(Guard.NotEmpty(userId, "Usuário"), type, now);
-        recurrence.SetValues(source, category, parent, amount, description);
-        recurrence.Frequency = Guard.DefinedEnum(frequency, "Frequência");
-        recurrence.StartDate = startDate < today.AddYears(-1) ? throw new DomainException(StartTooOldMessage) : startDate;
-        recurrence.SetEndDate(endDate);
+        recurrence.SetValues(source, category, parent, box: null, amount, description);
+        recurrence.SetInitialSchedule(frequency, startDate, endDate, today);
         return recurrence;
+    }
+
+    /// <summary>
+    /// Depósito recorrente numa caixinha: cada data vira uma transferência prevista da fonte para ela. Conta como operação
+    /// da caixinha, para não ser criado ao mesmo tempo que ela é encerrada.
+    /// </summary>
+    public static Recurrence CreateDeposit(
+        SavingsBoxStatement box, FinancialSource source, decimal amount, string? description,
+        RecurrenceFrequency frequency, DateOnly startDate, DateOnly? endDate, DateOnly today, DateTimeOffset now)
+    {
+        var recurrence = new Recurrence(box.Box.UserId, TransactionType.Transfer, now) { SavingsBoxId = box.Box.Id };
+        recurrence.SetValues(source, category: null, parent: null, box, amount, description);
+        recurrence.SetInitialSchedule(frequency, startDate, endDate, today);
+        box.Box.RegisterOperation();
+        return recurrence;
+    }
+
+    private void SetInitialSchedule(RecurrenceFrequency frequency, DateOnly startDate, DateOnly? endDate, DateOnly today)
+    {
+        Frequency = Guard.DefinedEnum(frequency, "Frequência");
+        StartDate = startDate < today.AddYears(-1) ? throw new DomainException(StartTooOldMessage) : startDate;
+        SetEndDate(endDate);
     }
 
     // ---------- Configuração ----------
@@ -101,11 +128,13 @@ public sealed class Recurrence : Entity, IUserOwned
     /// <summary>
     /// Muda a configuração. Vale para as datas ainda não processadas; o que já foi gerado não muda aqui
     /// (quem chama decide, com a opção explícita, o que fazer com as previstas). Mudar a frequência ou a data
-    /// inicial exige uma nova data inicial a partir de hoje, e a geração recomeça dela.
+    /// inicial exige uma nova data inicial a partir de hoje, e a geração recomeça dela. Receita e despesa precisam da
+    /// categoria; o depósito, da caixinha dele (<paramref name="box"/>).
     /// </summary>
     public void Update(
-        FinancialSource source, Category category, Category? parent, decimal amount, string? description,
-        RecurrenceFrequency frequency, DateOnly startDate, DateOnly? endDate, DateOnly today, DateTimeOffset now)
+        FinancialSource source, Category? category, Category? parent, decimal amount, string? description,
+        RecurrenceFrequency frequency, DateOnly startDate, DateOnly? endDate, DateOnly today, DateTimeOffset now,
+        SavingsBoxStatement? box = null)
     {
         EnsureNotEnded();
         Guard.DefinedEnum(frequency, "Frequência");
@@ -119,7 +148,7 @@ public sealed class Recurrence : Entity, IUserOwned
         var before = (SourceId, CategoryId, Amount, Description, Frequency, StartDate, EndDate, GeneratedThrough);
         try
         {
-            SetValues(source, category, parent, amount, description);
+            SetValues(source, category, parent, box, amount, description);
             if (anchorChanges)
             {
                 Frequency = frequency;
@@ -218,10 +247,31 @@ public sealed class Recurrence : Entity, IUserOwned
 
     // ---------- Regras internas ----------
 
-    private void SetValues(FinancialSource source, Category category, Category? parent, decimal amount, string? description)
+    private void SetValues(
+        FinancialSource source, Category? category, Category? parent, SavingsBoxStatement? box, decimal amount, string? description)
     {
-        EntryRules.EnsureSourceUsable(UserId, source);
-        CategoryId = EntryRules.EnsureCategoryUsable(UserId, Type, category, parent);
+        if (Type == TransactionType.Transfer)
+        {
+            if (box is null || box.Box.Id != SavingsBoxId)
+            {
+                throw new DomainException("Informe a caixinha deste depósito recorrente.");
+            }
+
+            if (category is not null)
+            {
+                throw new DomainException(DepositHasNoCategoryMessage);
+            }
+
+            box.EnsureOpen();
+            box.Box.EnsureSourceAllowed(source);
+        }
+        else
+        {
+            EntryRules.EnsureSourceUsable(UserId, source);
+            CategoryId = EntryRules.EnsureCategoryUsable(
+                UserId, Type, category ?? throw new DomainException("Categoria é obrigatória."), parent);
+        }
+
         SourceId = source.Id;
         Amount = EntryRules.ValidAmount(Type, amount);
         Description = EntryRules.Text(description);

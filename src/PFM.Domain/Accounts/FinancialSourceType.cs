@@ -22,6 +22,9 @@ public enum FinancialSourceType
 
     /// <summary>Outras fontes.</summary>
     Other = 6,
+
+    /// <summary>Dinheiro de uma caixinha (<see cref="SavingsBoxes.SavingsBox"/>). Só é criada e movimentada pelas rotas da caixinha.</summary>
+    SavingsBox = 7,
 }
 
 public static class FinancialSourceTypes

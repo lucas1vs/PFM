@@ -4,14 +4,14 @@ using PFM.Domain.Transactions;
 
 namespace PFM.Application.Recurrences;
 
-/// <summary>Recorrência como a API devolve.</summary>
+/// <summary>Recorrência como a API devolve. No depósito em caixinha (<c>Transfer</c>), <c>CategoryId</c> é <c>null</c> e <c>SavingsBoxId</c> diz qual.</summary>
 public sealed record RecurrenceResponse(
     Guid Id,
     TransactionType Type,
     string? Description,
     decimal Amount,
     Guid SourceId,
-    Guid CategoryId,
+    Guid? CategoryId,
     RecurrenceFrequency Frequency,
     DateOnly StartDate,
     DateOnly? EndDate,
@@ -20,11 +20,12 @@ public sealed record RecurrenceResponse(
     DateTimeOffset CreatedAt,
     DateTimeOffset? UpdatedAt,
     DateTimeOffset? PausedAt,
-    DateTimeOffset? EndedAt)
+    DateTimeOffset? EndedAt,
+    Guid? SavingsBoxId)
 {
     public static RecurrenceResponse From(Recurrence r) =>
         new(r.Id, r.Type, r.Description, r.Amount, r.SourceId, r.CategoryId, r.Frequency, r.StartDate, r.EndDate,
-            r.Status, r.GeneratedThrough, r.CreatedAt, r.UpdatedAt, r.PausedAt, r.EndedAt);
+            r.Status, r.GeneratedThrough, r.CreatedAt, r.UpdatedAt, r.PausedAt, r.EndedAt, r.SavingsBoxId);
 }
 
 /// <summary>

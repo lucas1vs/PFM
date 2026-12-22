@@ -1,13 +1,16 @@
 using FluentValidation;
+using FluentValidation.Results;
 using Microsoft.EntityFrameworkCore;
 using PFM.Application.Common;
 using PFM.Application.Common.Errors;
 using PFM.Application.Common.Persistence;
 using PFM.Application.CreditCards;
+using PFM.Application.SavingsBoxes;
 using PFM.Domain.Accounts;
 using PFM.Domain.Categories;
 using PFM.Domain.Common;
 using PFM.Domain.CreditCards;
+using PFM.Domain.SavingsBoxes;
 using PFM.Domain.Transactions;
 
 namespace PFM.Application.Transactions;
@@ -126,6 +129,60 @@ public sealed class TransactionService(
         return payment;
     }
 
+    // ---------- Caixinhas (preparam sem gravar, ver PrepareCreateAsync) ----------
+
+    /// <summary>Depósito na caixinha. Sem fonte, usa a vinculada; na independente, a fonte é obrigatória.</summary>
+    internal async Task<Transaction> PrepareDepositAsync(
+        SavingsBoxStatement box, Guid? sourceId, decimal amount, DateOnly date, string? description, bool pending, CancellationToken cancellationToken)
+    {
+        var (today, now) = Clock();
+        var source = await BoxSourceAsync(box, sourceId, cancellationToken);
+        return Add(Transaction.CreateDeposit(box, source, amount, date, description, pending, today, now));
+    }
+
+    /// <summary>Retirada para a fonte (mesma regra de fonte do depósito). Sem valor, tudo o que há na data.</summary>
+    internal async Task<Transaction> PrepareWithdrawalAsync(
+        SavingsBoxStatement box, Guid? sourceId, decimal? amount, DateOnly date, string? description, CancellationToken cancellationToken)
+    {
+        box.EnsureOpen();
+        var (today, now) = Clock();
+        var source = await BoxSourceAsync(box, sourceId, cancellationToken);
+        return Add(Transaction.CreateWithdrawal(box, source, amount ?? box.AllAvailableOn(date), date, description, today, now));
+    }
+
+    internal Transaction PrepareTransferBetweenBoxes(
+        SavingsBoxStatement from, SavingsBoxStatement to, decimal? amount, DateOnly date, string? description)
+    {
+        from.EnsureOpen();
+        var (today, now) = Clock();
+        return Add(Transaction.CreateTransferBetweenBoxes(from, to, amount ?? from.AllAvailableOn(date), date, description, today, now));
+    }
+
+    internal Transaction PrepareBoxOpening(SavingsBoxStatement box, decimal amount, DateOnly date, string? description)
+    {
+        var (today, now) = Clock();
+        return Add(Transaction.CreateBoxOpening(box, amount, date, description, today, now));
+    }
+
+    /// <summary>A fonte pedida ou, sem ela, a vinculada à caixinha.</summary>
+    internal async Task<FinancialSource> BoxSourceAsync(SavingsBoxStatement box, Guid? sourceId, CancellationToken cancellationToken) =>
+        await SourceAsync(sourceId ?? box.Box.LinkedSourceId
+            ?? throw new ValidationException([new ValidationFailure("SourceId", "Fonte é obrigatória na caixinha independente.")]), cancellationToken);
+
+    private Transaction Add(Transaction transaction)
+    {
+        db.Transactions.Add(transaction);
+        return transaction;
+    }
+
+    /// <summary>As caixinhas que o lançamento movimenta (nenhuma, na maioria deles).</summary>
+    private async Task<Dictionary<Guid, SavingsBoxStatement>> BoxesOfAsync(Transaction transaction, CancellationToken cancellationToken) =>
+        transaction.Type is TransactionType.Transfer or TransactionType.Adjustment
+            ? await SavingsBoxStatements.LoadAsync(db, [transaction.SourceId, transaction.DestinationSourceId ?? transaction.SourceId], cancellationToken)
+            : [];
+
+    // ---------- Edição e ciclo de vida ----------
+
     /// <summary>
     /// Previsto: só a descrição → muda só o texto, sem recarregar fonte e categoria (que podem estar arquivadas:
     /// correção textual de lançamento antigo). Qualquer campo financeiro (valor, data, fontes, categoria) → aplica
@@ -153,6 +210,24 @@ public sealed class TransactionService(
         {
             // O validador garante ao menos um campo: aqui é só a descrição.
             transaction.Describe(request.Description);
+        }
+        else if (transaction.Status == TransactionStatus.Pending
+            && (await BoxesOfAsync(transaction, cancellationToken)).Values.SingleOrDefault() is { } box)
+        {
+            // Depósito previsto: só a caixinha recebe, então o único lado que pode mudar é a fonte.
+            if (request.CategoryId is not null)
+            {
+                throw new DomainException(Transaction.NoCategoryMessage);
+            }
+
+            if (request.DestinationSourceId is Guid other && other != box.Box.Id)
+            {
+                throw new DomainException("A caixinha de um depósito previsto não muda. Cancele e registre em outra.");
+            }
+
+            var source = await SourceAsync(request.SourceId ?? transaction.SourceId, cancellationToken);
+            transaction.EditPendingDeposit(box, source, request.Amount ?? transaction.Amount,
+                request.Date ?? transaction.Date, request.Description ?? transaction.Description);
         }
         else if (transaction.Status == TransactionStatus.Pending)
         {
@@ -195,10 +270,19 @@ public sealed class TransactionService(
     public async Task<TransactionResponse> ConfirmAsync(Guid id, CancellationToken cancellationToken = default)
     {
         var transaction = await FindAsync(id, cancellationToken);
+        if (transaction.Status != TransactionStatus.Pending)
+        {
+            throw new DomainException(Transaction.OnlyPendingIsConfirmedMessage);
+        }
+
+        // Previsto que envolve caixinha é sempre um depósito nela: a origem é uma fonte comum.
         var (today, now) = Clock();
         var source = await SourceAsync(transaction.SourceId, cancellationToken);
-        var destination = transaction.DestinationSourceId is Guid d ? await SourceAsync(d, cancellationToken) : null;
+        var box = (await BoxesOfAsync(transaction, cancellationToken)).Values.SingleOrDefault();
+        var destination = box is not null ? box.Account
+            : transaction.DestinationSourceId is Guid d ? await SourceAsync(d, cancellationToken) : null;
 
+        box?.Receive();
         transaction.Confirm(source, destination, today, now);
         await db.SaveChangesAsync(cancellationToken);
         return TransactionResponse.From(transaction);
@@ -239,6 +323,20 @@ public sealed class TransactionService(
             card.RegisterOperation();
         }
 
+        // Caixinha: o estorno também é um movimento dela. Precisa estar aberta e ter saldo para o que sai.
+        foreach (var (boxId, box) in await BoxesOfAsync(transaction, cancellationToken))
+        {
+            var effect = reversal.BalanceEffectOn(boxId);
+            if (effect < 0m)
+            {
+                box.TakeOut(-effect, reversal.Date);
+            }
+            else
+            {
+                box.Receive();
+            }
+        }
+
         // Pagamento de parcelas: o estorno reabre só as que este lançamento quitou, e disputa com as outras operações do
         // compromisso (409), como no cartão.
         var plan = await db.InstallmentPlans.SingleOrDefaultAsync(
@@ -265,9 +363,12 @@ public sealed class TransactionService(
         return await query.SingleOrDefaultAsync(t => t.Id == id, cancellationToken) ?? throw new NotFoundException();
     }
 
-    /// <summary>Fonte do usuário (a de outro usuário não aparece: 404).</summary>
+    /// <summary>
+    /// Fonte comum do usuário (a de outro usuário não aparece: 404). Caixinha também não: fora das rotas dela, nenhum
+    /// módulo pode usá-la como fonte.
+    /// </summary>
     internal async Task<FinancialSource> SourceAsync(Guid id, CancellationToken cancellationToken) =>
-        await db.FinancialSources.AsNoTracking().SingleOrDefaultAsync(s => s.Id == id, cancellationToken)
+        await db.FinancialSources.AsNoTracking().SingleOrDefaultAsync(s => s.Id == id && s.Type != FinancialSourceType.SavingsBox, cancellationToken)
         ?? throw new NotFoundException("Fonte financeira não encontrada.");
 
     /// <summary>Categoria visível (do usuário ou global) e, se for subcategoria, a principal dela.</summary>

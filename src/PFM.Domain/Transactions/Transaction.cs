@@ -2,6 +2,7 @@ using PFM.Domain.Accounts;
 using PFM.Domain.Categories;
 using PFM.Domain.Common;
 using PFM.Domain.CreditCards;
+using PFM.Domain.SavingsBoxes;
 
 namespace PFM.Domain.Transactions;
 
@@ -27,6 +28,8 @@ public sealed class Transaction : Entity, IUserOwned
     public const string AmountOutOfRangeMessage = "Valor fora do limite permitido.";
 
     public const string OnlyPendingValuesMessage = "Só um lançamento previsto pode ter valor, data ou fonte alterados. Corrija um confirmado com estorno.";
+
+    public const string OnlyPendingIsConfirmedMessage = "Só um lançamento previsto pode ser confirmado.";
 
     public const string CanceledIsFinalMessage = "Lançamento cancelado não pode ser alterado.";
 
@@ -158,6 +161,102 @@ public sealed class Transaction : Entity, IUserOwned
         return transaction;
     }
 
+    // ---------- Caixinhas ----------
+
+    /// <summary>
+    /// Depósito numa caixinha: transferência da fonte para ela. Com <paramref name="pending"/> (depósito recorrente),
+    /// nasce previsto, e a caixinha só muda quando ele for confirmado.
+    /// </summary>
+    public static Transaction CreateDeposit(
+        SavingsBoxStatement box, FinancialSource source, decimal amount, DateOnly date, string? description,
+        bool pending, DateOnly today, DateTimeOffset now)
+    {
+        box.EnsureOpen();
+        box.Box.EnsureSourceAllowed(source);
+        var transaction = CreateBoxEntry(TransactionType.Transfer, source, box.Account, amount, date, description, pending, today, now);
+        if (!pending)
+        {
+            box.Receive();
+        }
+
+        return transaction;
+    }
+
+    /// <summary>Retirada: transferência da caixinha para a fonte, até o saldo. Nasce confirmada.</summary>
+    public static Transaction CreateWithdrawal(
+        SavingsBoxStatement box, FinancialSource destination, decimal amount, DateOnly date, string? description,
+        DateOnly today, DateTimeOffset now)
+    {
+        box.EnsureOpen();
+        box.Box.EnsureSourceAllowed(destination);
+        var transaction = CreateBoxEntry(TransactionType.Transfer, box.Account, destination, amount, date, description, pending: false, today, now);
+        box.TakeOut(amount, date);
+        return transaction;
+    }
+
+    /// <summary>Transferência entre duas caixinhas do usuário: um lançamento só, que aparece no histórico das duas.</summary>
+    public static Transaction CreateTransferBetweenBoxes(
+        SavingsBoxStatement from, SavingsBoxStatement to, decimal amount, DateOnly date, string? description,
+        DateOnly today, DateTimeOffset now)
+    {
+        if (from.Box.UserId != to.Box.UserId)
+        {
+            throw new DomainException("As caixinhas não são do mesmo usuário.");
+        }
+
+        if (from.Box.Id == to.Box.Id)
+        {
+            throw new DomainException("A caixinha de origem e a de destino devem ser diferentes.");
+        }
+
+        var transaction = CreateBoxEntry(TransactionType.Transfer, from.Account, to.Account, amount, date, description, pending: false, today, now);
+        from.TakeOut(amount, date);
+        to.Receive();
+        return transaction;
+    }
+
+    /// <summary>
+    /// Saldo inicial de dinheiro que não está em nenhuma fonte do PFM: um ajuste, fora de receitas e despesas. Se ele já
+    /// está numa fonte, a abertura é um <see cref="CreateDeposit"/>, para não contar duas vezes.
+    /// </summary>
+    public static Transaction CreateBoxOpening(
+        SavingsBoxStatement box, decimal amount, DateOnly date, string? description, DateOnly today, DateTimeOffset now)
+    {
+        if (amount <= 0m)
+        {
+            throw new DomainException("O valor deve ser maior que zero.");
+        }
+
+        var transaction = CreateBoxEntry(TransactionType.Adjustment, box.Account, null, amount, date, description, pending: false, today, now);
+        box.Receive();
+        return transaction;
+    }
+
+    private static Transaction CreateBoxEntry(
+        TransactionType type, FinancialSource source, FinancialSource? destination, decimal amount, DateOnly date,
+        string? description, bool pending, DateOnly today, DateTimeOffset now)
+    {
+        var transaction = new Transaction(source.UserId, type, now) { SourceId = source.Id, DestinationSourceId = destination?.Id };
+        transaction.SetValues(amount, date, description);
+        transaction.SetInitialStatus(pending, today, now);
+        return transaction;
+    }
+
+    /// <summary>Edita um depósito previsto: valor, data, descrição e fonte de origem. A caixinha não muda.</summary>
+    public void EditPendingDeposit(SavingsBoxStatement box, FinancialSource source, decimal amount, DateOnly date, string? description)
+    {
+        EnsureStatus(TransactionStatus.Pending, OnlyPendingValuesMessage);
+        if (DestinationSourceId != box.Box.Id)
+        {
+            throw new DomainException("O depósito não é desta caixinha.");
+        }
+
+        box.EnsureOpen();
+        box.Box.EnsureSourceAllowed(source);
+        var (validAmount, text) = (EntryRules.ValidAmount(Type, amount), Text(description));
+        (SourceId, Amount, Date, Description) = (source.Id, validAmount, date, text);
+    }
+
     // ---------- Ciclo de vida ----------
 
     /// <summary>
@@ -166,7 +265,7 @@ public sealed class Transaction : Entity, IUserOwned
     /// </summary>
     public void Confirm(FinancialSource source, FinancialSource? destination, DateOnly today, DateTimeOffset now)
     {
-        EnsureStatus(TransactionStatus.Pending, "Só um lançamento previsto pode ser confirmado.");
+        EnsureStatus(TransactionStatus.Pending, OnlyPendingIsConfirmedMessage);
         EnsureSameSources(source, destination);
         EnsureUsable(source);
         if (destination is not null)

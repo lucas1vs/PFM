@@ -19,6 +19,8 @@ public sealed class FinancialSource : Entity, IUserOwned
 
     public FinancialSourceType Type { get; private set; }
 
+    public bool IsSavingsBox => Type == FinancialSourceType.SavingsBox;
+
     public bool IsArchived => ArchivedAt is not null;
 
     public DateTimeOffset? ArchivedAt { get; private set; }
@@ -40,8 +42,14 @@ public sealed class FinancialSource : Entity, IUserOwned
         new(
             Guard.NotEmpty(userId, "Usuário"),
             Guard.Name(name, NameMaxLength),
-            Guard.DefinedEnum(type, "Tipo de fonte"),
+            Guard.DefinedEnum(type, "Tipo de fonte") != FinancialSourceType.SavingsBox
+                ? type
+                : throw new DomainException("Caixinha não é criada como fonte comum."),
             createdAt);
+
+    /// <summary>Fonte que guarda o dinheiro de uma caixinha (criada só por <see cref="SavingsBoxes.SavingsBox.Create"/>).</summary>
+    internal static FinancialSource CreateForSavingsBox(Guid userId, string name, DateTimeOffset createdAt) =>
+        new(Guard.NotEmpty(userId, "Usuário"), Guard.Name(name, NameMaxLength), FinancialSourceType.SavingsBox, createdAt);
 
     /// <summary>
     /// Indica se a fonte pode receber novas movimentações comuns: só se estiver ativa. Arquivar preserva o

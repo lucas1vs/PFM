@@ -102,6 +102,8 @@ public sealed class DataAccessArchitectureTests
         [
             nameof(Transaction.CreateIncomeOrExpense), nameof(Transaction.CreateTransfer),
             nameof(Transaction.CreateAdjustment), nameof(Transaction.CreateCardPayment), nameof(Transaction.EditPending),
+            nameof(Transaction.CreateDeposit), nameof(Transaction.CreateWithdrawal),
+            nameof(Transaction.CreateTransferBetweenBoxes), nameof(Transaction.CreateBoxOpening), nameof(Transaction.EditPendingDeposit),
             nameof(Transaction.Confirm), nameof(Transaction.Cancel),
             nameof(Transaction.Reverse), nameof(Transaction.Describe),
             nameof(Transaction.Recategorize),
@@ -123,6 +125,7 @@ public sealed class DataAccessArchitectureTests
             "Lançamento alterado fora do TransactionService:\n" + string.Join("\n", outside.Select(c => $"{c.Source.Type}.{c.Source.Member} → {c.Name}")));
         Assert.Contains(callers, c => c.Name == nameof(Transaction.CreateIncomeOrExpense)); // controle positivo
         Assert.Contains(callers, c => c.Name == nameof(Transaction.CreateCardPayment));
+        Assert.Contains(callers, c => c.Name == nameof(Transaction.CreateDeposit));
     }
 
     private static IEnumerable<Call> FindAll(string assemblyName) =>

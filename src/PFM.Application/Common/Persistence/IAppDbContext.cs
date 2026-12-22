@@ -5,6 +5,7 @@ using PFM.Domain.Categories;
 using PFM.Domain.CreditCards;
 using PFM.Domain.InstallmentPlans;
 using PFM.Domain.Recurrences;
+using PFM.Domain.SavingsBoxes;
 using PFM.Domain.Transactions;
 
 namespace PFM.Application.Common.Persistence;
@@ -45,6 +46,8 @@ public interface IAppDbContext
     DbSet<InstallmentPayment> InstallmentPayments { get; }
 
     DbSet<InstallmentChange> InstallmentChanges { get; }
+
+    DbSet<SavingsBox> SavingsBoxes { get; }
 
     DbSet<Budget> Budgets { get; }
 

@@ -4,9 +4,12 @@ using Microsoft.Extensions.DependencyInjection;
 using PFM.Application.Common;
 using PFM.Application.Common.Errors;
 using PFM.Application.Common.Persistence;
+using PFM.Application.SavingsBoxes;
 using PFM.Application.Transactions;
+using PFM.Domain.Categories;
 using PFM.Domain.Common;
 using PFM.Domain.Recurrences;
+using PFM.Domain.SavingsBoxes;
 using PFM.Domain.Transactions;
 
 namespace PFM.Application.Recurrences;
@@ -30,10 +33,12 @@ public sealed class RecurrenceService(
     TimeProvider timeProvider,
     IValidator<CreateRecurrenceRequest> createValidator,
     IValidator<UpdateRecurrenceRequest> updateValidator,
-    IValidator<SkipDateRequest> skipDateValidator)
+    IValidator<SkipDateRequest> skipDateValidator,
+    IValidator<CreateRecurringDepositRequest> depositValidator)
 {
     public const string ArchivedSourceReason = "A fonte financeira está arquivada.";
     public const string ArchivedCategoryReason = "A categoria está arquivada (ou a categoria principal dela está).";
+    public const string ClosedBoxReason = "A caixinha está encerrada.";
     public const string BlockedStopMessage =
         "Há ocorrências vencidas a gerar e a geração está bloqueada; desarquive e tente de novo antes de pausar ou encerrar.";
     public const string BlockedResumeMessage =
@@ -74,6 +79,38 @@ public sealed class RecurrenceService(
         return RecurrenceResponse.From(recurrence);
     }
 
+    /// <summary>Depósito recorrente numa caixinha: as mesmas regras, geração e ciclo de vida das outras recorrências.</summary>
+    public async Task<RecurrenceResponse> CreateDepositAsync(
+        Guid boxId, CreateRecurringDepositRequest request, CancellationToken cancellationToken = default)
+    {
+        await depositValidator.ValidateAndThrowAsync(request, cancellationToken);
+
+        var (today, now) = Clock();
+        var box = await SavingsBoxStatements.FindAsync(db, boxId, cancellationToken);
+        box.EnsureOpen();
+        var source = await transactions.BoxSourceAsync(box, request.SourceId, cancellationToken);
+        var recurrence = Recurrence.CreateDeposit(box, source, request.Amount!.Value, request.Description,
+            request.Frequency!.Value, request.StartDate!.Value, request.EndDate, today, now);
+
+        db.Recurrences.Add(recurrence);
+        await StageGenerationAsync(db, transactions, recurrence, Recurrence.WindowEnd(today), now, cancellationToken);
+        await db.SaveChangesAsync(cancellationToken);
+        return RecurrenceResponse.From(recurrence);
+    }
+
+    /// <summary>Depósitos recorrentes da caixinha, inclusive os encerrados.</summary>
+    public async Task<IReadOnlyList<RecurrenceResponse>> ListDepositsAsync(Guid boxId, CancellationToken cancellationToken = default)
+    {
+        if (!await db.SavingsBoxes.AnyAsync(b => b.Id == boxId, cancellationToken))
+        {
+            throw new NotFoundException(SavingsBoxStatements.NotFoundMessage);
+        }
+
+        var list = await db.Recurrences.AsNoTracking().Where(r => r.SavingsBoxId == boxId)
+            .OrderBy(r => r.StartDate).ThenBy(r => r.CreatedAt).ThenBy(r => r.Id).ToListAsync(cancellationToken);
+        return list.Select(RecurrenceResponse.From).ToList();
+    }
+
     /// <summary>
     /// Muda a configuração (vale para as datas ainda não processadas) e gera o que faltar. As previstas já geradas
     /// só mudam com <c>applyToPending</c>, e só as elegíveis (ver <see cref="EligiblePendingAsync"/>).
@@ -87,12 +124,13 @@ public sealed class RecurrenceService(
         var before = Snapshot.Of(recurrence);
 
         var source = await transactions.SourceAsync(request.SourceId ?? recurrence.SourceId, cancellationToken);
-        var (category, parent) = await transactions.CategoryAsync(request.CategoryId ?? recurrence.CategoryId, cancellationToken);
+        var box = await BoxAsync(db, recurrence, cancellationToken);
+        var (category, parent) = await CategoryAsync(transactions, request.CategoryId ?? recurrence.CategoryId, cancellationToken);
         var endDate = request.RemoveEndDate == true ? null : request.EndDate ?? recurrence.EndDate;
 
         recurrence.Update(source, category, parent, request.Amount ?? recurrence.Amount,
             request.Description ?? recurrence.Description, request.Frequency ?? recurrence.Frequency,
-            request.StartDate ?? recurrence.StartDate, endDate, today, now);
+            request.StartDate ?? recurrence.StartDate, endDate, today, now, box);
 
         if (request.ApplyToPending == true)
         {
@@ -220,9 +258,11 @@ public sealed class RecurrenceService(
         if (dates.Count > 0)
         {
             var source = await transactionService.SourceAsync(recurrence.SourceId, cancellationToken);
-            var (category, parent) = await transactionService.CategoryAsync(recurrence.CategoryId, cancellationToken);
+            var box = await BoxAsync(context, recurrence, cancellationToken);
+            var (category, parent) = await CategoryAsync(transactionService, recurrence.CategoryId, cancellationToken);
             var reason = !source.IsUsableForNewEntries() ? ArchivedSourceReason
-                : !category.IsUsableForNewEntries(parent) ? ArchivedCategoryReason
+                : category?.IsUsableForNewEntries(parent) == false ? ArchivedCategoryReason
+                : box?.IsClosed == true ? ClosedBoxReason
                 : null;
             if (reason is not null)
             {
@@ -239,9 +279,12 @@ public sealed class RecurrenceService(
             var generated = 0;
             foreach (var date in dates.Where(d => !taken.Contains(d)))
             {
-                var transaction = await transactionService.PrepareCreateAsync(new CreateTransactionRequest(
-                    recurrence.Type, recurrence.Amount, date, recurrence.Description, recurrence.SourceId,
-                    DestinationSourceId: null, recurrence.CategoryId, Pending: true), cancellationToken);
+                var transaction = box is not null
+                    ? await transactionService.PrepareDepositAsync(box, recurrence.SourceId, recurrence.Amount, date,
+                        recurrence.Description, pending: true, cancellationToken)
+                    : await transactionService.PrepareCreateAsync(new CreateTransactionRequest(
+                        recurrence.Type, recurrence.Amount, date, recurrence.Description, recurrence.SourceId,
+                        DestinationSourceId: null, recurrence.CategoryId, Pending: true), cancellationToken);
                 context.RecurrenceOccurrences.Add(RecurrenceOccurrence.Generated(recurrence, date, transaction, now));
                 generated++;
             }
@@ -446,6 +489,14 @@ public sealed class RecurrenceService(
 
     // ---------- Apoio ----------
 
+    /// <summary>A caixinha do depósito recorrente; <c>null</c> em receita e despesa.</summary>
+    private static async Task<SavingsBoxStatement?> BoxAsync(IAppDbContext context, Recurrence recurrence, CancellationToken cancellationToken) =>
+        recurrence.SavingsBoxId is Guid id ? await SavingsBoxStatements.FindAsync(context, id, cancellationToken) : null;
+
+    private static async Task<(Category? Category, Category? Parent)> CategoryAsync(
+        TransactionService transactionService, Guid? id, CancellationToken cancellationToken) =>
+        id is Guid categoryId ? await transactionService.CategoryAsync(categoryId, cancellationToken) : (null, null);
+
     private async Task<Recurrence> FindAsync(Guid id, CancellationToken cancellationToken, bool tracking = true)
     {
         var query = tracking ? db.Recurrences : db.Recurrences.AsNoTracking();
@@ -487,7 +538,7 @@ public sealed class RecurrenceService(
         ?? throw new InvalidOperationException("Recorrência sem usuário autenticado.");
 
     /// <summary>Configuração da recorrência num momento (para achar as previstas "não editadas").</summary>
-    private sealed record Snapshot(decimal Amount, Guid SourceId, Guid CategoryId, string? Description, RecurrenceFrequency Frequency, DateOnly StartDate)
+    private sealed record Snapshot(decimal Amount, Guid SourceId, Guid? CategoryId, string? Description, RecurrenceFrequency Frequency, DateOnly StartDate)
     {
         public static Snapshot Of(Recurrence r) => new(r.Amount, r.SourceId, r.CategoryId, r.Description, r.Frequency, r.StartDate);
     }
