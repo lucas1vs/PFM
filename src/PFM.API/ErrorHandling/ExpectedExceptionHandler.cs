@@ -22,6 +22,7 @@ namespace PFM.API.ErrorHandling;
 /// <item>violação do índice único de estorno (<c>IX_Transactions_ReversalOfId</c>) → 409 "já foi estornado";</item>
 /// <item>violação dos índices únicos das ocorrências de recorrência → 409 (geração simultânea);</item>
 /// <item>violação do índice único da fatura do cartão (duas operações criando a mesma fatura) → 409;</item>
+/// <item>violação dos índices únicos do orçamento (duas requisições criando ou fechando o mesmo mês) → 409;</item>
 /// <item><see cref="DuplicateNameException"/> e violação (2601/2627) de um dos índices únicos de nome de
 /// <c>FinancialSources</c>, <c>Categories</c> e <c>CreditCards</c> → 409. Índice único de outras tabelas (ex.: e-mail em AspNetUsers
 /// num cadastro simultâneo) continua 500: o /register nunca pode revelar que o e-mail existe;</item>
@@ -62,6 +63,14 @@ internal sealed class ExpectedExceptionHandler(
     /// Índice único da fatura (cartão + ciclo): duas compras simultâneas criando a mesma fatura (conferido por teste).
     /// </summary>
     public const string CardInvoiceIndex = "IX_CardInvoices_CardId_CycleMonth";
+
+    /// <summary>Índices únicos do orçamento: o mesmo mês criado ou fechado por duas requisições ao mesmo tempo (conferido por teste).</summary>
+    public static readonly IReadOnlySet<string> BudgetIndexes = new HashSet<string>(StringComparer.Ordinal)
+    {
+        "IX_Budgets_UserId_Month",
+        "IX_BudgetItems_BudgetId_CategoryId",
+        "IX_BudgetClosures_BudgetId",
+    };
 
     /// <summary>Erros do SQL Server para chave duplicada: 2601 (índice único) e 2627 (constraint UNIQUE/PK).</summary>
     private static readonly int[] UniqueViolationNumbers = [2601, 2627];
@@ -123,6 +132,8 @@ internal sealed class ExpectedExceptionHandler(
             Problem(StatusCodes.Status409Conflict, ConcurrentEditTitle, ConcurrentGenerationDetail),
         DbUpdateException update when IsUniqueViolation(update, CardInvoiceIndex) =>
             Problem(StatusCodes.Status409Conflict, ConcurrentEditTitle, ConcurrentCardDetail),
+        DbUpdateException update when BudgetIndexes.Any(index => IsUniqueViolation(update, index)) =>
+            Problem(StatusCodes.Status409Conflict, ConcurrentEditTitle, ConcurrentEditDetail),
         DbUpdateException update when IsDuplicateNameViolation(update) =>
             Problem(StatusCodes.Status409Conflict, DuplicateNameTitle, detail: null),
         DomainException => Problem(StatusCodes.Status422UnprocessableEntity, BusinessRuleTitle, exception.Message),

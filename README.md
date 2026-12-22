@@ -1,6 +1,6 @@
 # PFM — Personal Finance Manager
 
-API REST para gestão de finanças pessoais: fontes financeiras (contas, carteiras), categorias, receitas, despesas, transferências, recorrências e cartões de crédito com faturas, com saldo calculado a partir do histórico e isolamento total dos dados de cada usuário.
+API REST para gestão de finanças pessoais: fontes financeiras (contas, carteiras), categorias, receitas, despesas, transferências, recorrências, cartões de crédito com faturas, parcelamentos fora do cartão e orçamento mensal, com saldo calculado a partir do histórico e isolamento total dos dados de cada usuário.
 
 > 🚧 Em desenvolvimento. Este README é atualizado a cada etapa.
 
@@ -34,6 +34,7 @@ tests/
 - Ids `Guid` e filtro global por usuário para evitar acesso a dados de terceiros (BOLA/IDOR).
 - Fontes, categorias e cartões são arquivados, nunca apagados; lançamentos são cancelados ou estornados, e compras no cartão, estornadas.
 - Compra no cartão é despesa na data dela; pagar a fatura só tira dinheiro da fonte. A despesa nunca é contada duas vezes.
+- Parcela fora do cartão só vira despesa quando é paga; até lá é um compromisso, e não aparece no resumo mensal. O orçamento só informa: nunca bloqueia uma despesa.
 
 ## Erros e formato da API
 
@@ -45,18 +46,18 @@ tests/
   | operação não permitida sobre um registro visível (ex.: alterar categoria global) | `403` |
   | registro inexistente ou de outro usuário (inclusive dono forjado: `OwnershipViolationException` ou `DbUpdateConcurrencyException`) | `404`, sem revelar qual dos dois |
   | nome duplicado (checagem do caso de uso, ou erro 2601/2627 nos índices únicos de nome de `FinancialSources`, `Categories` e `CreditCards`) | `409` |
-  | edição simultânea de um registro com versão (`rowversion`: lançamentos, recorrências e cartões), duas operações ao mesmo tempo no mesmo cartão (inclusive a criação da mesma fatura, índice `IX_CardInvoices_CardId_CycleMonth`), segundo estorno do mesmo lançamento (índice `IX_Transactions_ReversalOfId`) ou geração simultânea da mesma ocorrência (índices `IX_RecurrenceOccurrences_RecurrenceId_ScheduledDate` e `IX_RecurrenceOccurrences_TransactionId`) | `409` |
+  | edição simultânea de um registro com versão (`rowversion`: lançamentos, recorrências, cartões, parcelamentos e orçamentos), duas operações ao mesmo tempo no mesmo cartão (inclusive a criação da mesma fatura, índice `IX_CardInvoices_CardId_CycleMonth`), segundo estorno do mesmo lançamento (índice `IX_Transactions_ReversalOfId`) ou geração simultânea da mesma ocorrência (índices `IX_RecurrenceOccurrences_RecurrenceId_ScheduledDate` e `IX_RecurrenceOccurrences_TransactionId`) ou o mesmo mês de orçamento criado ou fechado duas vezes (índices `IX_Budgets_UserId_Month`, `IX_BudgetItems_BudgetId_CategoryId` e `IX_BudgetClosures_BudgetId`) | `409` |
   | regra de negócio (ex.: arquivar o que já está arquivado) | `422` com a mensagem da regra |
   | qualquer outro erro | `500` genérico com `traceId` |
 - Índice único de outras tabelas (ex.: e-mail em `AspNetUsers` num cadastro simultâneo) continua `500`: o `/register` nunca revela que um e-mail existe. A lista dos índices que viram `409` é conferida por teste contra o modelo do EF Core.
-- `DbUpdateConcurrencyException`: em entidade sem versão (fontes e categorias, onde o único token é o `UserId`) a falha só acontece com dono forjado e vira `404`; em entidade com `rowversion` (lançamentos, recorrências e cartões) é edição simultânea de verdade e vira `409` ("recarregue e tente de novo").
+- `DbUpdateConcurrencyException`: em entidade sem versão (fontes e categorias, onde o único token é o `UserId`) a falha só acontece com dono forjado e vira `404`; em entidade com `rowversion` (lançamentos, recorrências, cartões, parcelamentos e orçamentos) é edição simultânea de verdade e vira `409` ("recarregue e tente de novo").
 - Enums trafegam como texto, no JSON (`"BankAccount"`, `"Expense"`) e na query string ou rota (`?kind=Expense`), sem diferenciar maiúsculas; número (`?kind=2`) ou valor inexistente dá `400` com `"Valor inválido."` no campo.
 - Nenhum projeto (Domain, Application, Infrastructure, API) usa operações em lote (`ExecuteUpdate`/`ExecuteDelete`), SQL cru (`FromSql`/`ExecuteSql`/`SqlQuery`) nem `IgnoreQueryFilters()` fora das exceções abaixo: isso contornaria o isolamento por usuário, a proteção de dono e as validações do `SaveChanges`. Um teste de arquitetura lê o IL dos quatro projetos e falha se aparecer uma chamada nova, ou se uma exceção listada deixar de existir. **Exceções ao isolamento** (cada uma com testes próprios):
   - `AppUserManager.AccessFailedAsync` → `ExecuteUpdateAsync`: contagem atômica de tentativas erradas de login (`AspNetUsers` não tem filtro por usuário).
   - `AppDbContext.ParentsQuery` → `IgnoreQueryFilters`: validar a hierarquia de categorias só em operação de sistema (seed das globais); para o usuário, o filtro vale.
 
   Para incluir uma exceção nova: justificativa em `DataAccessArchitectureTests.AllowedExceptions`, testes do comportamento e esta lista.
-- Fora do domínio, lançamento só é criado, editado, confirmado, cancelado ou estornado pelo `TransactionService` (outro teste de arquitetura confere pelo IL). As recorrências e o pagamento de fatura usam os métodos `Prepare*` dele, para não duplicar regra de lançamento.
+- Fora do domínio, lançamento só é criado, editado, confirmado, cancelado ou estornado pelo `TransactionService` (outro teste de arquitetura confere pelo IL). As recorrências, o pagamento de fatura e o de parcela usam os métodos `Prepare*` dele, para não duplicar regra de lançamento.
 
 
 ## Autenticação
@@ -263,6 +264,64 @@ Cartões, compras à vista e parceladas, limite, faturas e pagamentos. Todas as 
 - **Concorrência:** compra, estorno de compra, pagamento e estorno de pagamento atualizam a versão do cartão (`rowversion`) na mesma gravação. De duas operações ao mesmo tempo no mesmo cartão, a segunda dá `409` e não grava nada, então uma compra nunca usa um limite que outra operação acabou de ocupar, nem a fatura é paga duas vezes. Estornar um pagamento não depende do limite: se ele já foi usado, o disponível fica negativo e só bloqueia compras novas. Cada operação é um único `SaveChanges`: ou tudo, ou nada.
 - **No banco:** tabelas `CreditCards`, `CardInvoices`, `CardPurchases`, `CardInstallments` e `CardRefunds`, e a coluna `Transactions.CardInvoiceId`. FKs compostas garantem o mesmo dono e o mesmo cartão; índice único garante uma fatura por ciclo; o `SaveChanges` recusa compra cujas parcelas não somam o total e alteração de valores já gravados.
 
+## Parcelamentos fora do cartão
+
+Compromissos parcelados em loja, boleto, curso ou empréstimo. Todas as rotas exigem login (e `X-CSRF-TOKEN` nas que alteram dados); de outro usuário dá `404`. Prefixo: `/api/v1/installment-plans`.
+
+| Rota | Corpo e resposta |
+|---|---|
+| `GET ?status=Active\|Settled\|Ended` | `200`, com os valores de cada compromisso |
+| `GET /summary?month=AAAA-MM` | `200`: totais, o mês, atrasadas e os 10 próximos vencimentos |
+| `GET /{id}` | `200`, com parcelas, pagamentos (inclusive estornados) e alterações |
+| `POST` | `{ description, totalAmount, installments, firstDueDate, categoryId, sourceId, paidInstallments?, notes? }` → `201` |
+| `PATCH /{id}` | `{ description?, notes?, categoryId?, sourceId? }` → `200`; fonte e categoria valem para os próximos pagamentos |
+| `PATCH /{id}/installments` | `{ installments: [{ number, amount?, dueDate? }] }` → `200`, com `affectedInstallments`; ou todas mudam, ou nenhuma |
+| `POST /{id}/installments/{number}/pay` | `{ sourceId?, date?, description? }` → `201`, com a despesa criada em `transactionId` |
+| `POST /{id}/installments/{number}/cancel` | `200` |
+| `POST /{id}/pay-off` | `{ amount?, sourceId?, date?, description? }` → `201`: quita tudo o que está em aberto |
+| `POST /{id}/end` | `200`: cancela tudo o que está em aberto |
+
+| Operação | Despesas | Saldo da fonte | Restante do compromisso |
+|---|---|---|---|
+| Cadastrar | não muda | não muda | nasce com o total, menos as já pagas |
+| Pagar parcela | sobe, no mês do pagamento | desce | desce |
+| Quitar | sobe o valor pago | desce o valor pago | vai a zero |
+| Estornar o pagamento | desce, no mês do estorno | sobe | volta |
+| Alterar, cancelar, encerrar | não muda | não muda | acompanha as parcelas |
+
+- **Parcelas:** de 1 a 48, uma por mês a partir do primeiro vencimento (de 48 meses atrás a 1 ano à frente). O mês que não tem o dia usa o último, e o seguinte volta ao dia original. Os centavos que sobram ficam na primeira.
+- **Já começado:** `paidInstallments` marca as primeiras como pagas antes do PFM (`paidBeforeTracking`). Não criam lançamento nem mexem em saldo ou despesa, e aparecem à parte nos totais.
+- **Situação da parcela:** `Pending`, `Overdue` (em aberto com vencimento antes de hoje), `Paid` ou `Canceled`, sempre calculada. Do compromisso: `Active`, `Settled` ou `Ended` (sem nada em aberto e com alguma cancelada).
+- **Pagamento** é do valor da parcela, em qualquer data até hoje. Juros ou multa por atraso entram como outra despesa.
+- **Quitação:** uma despesa só, do valor realmente pago, até o restante; a diferença fica como `discount`.
+- **Estorno:** pela rota de lançamentos (`POST /transactions/{id}/reverse`). Reabre só as parcelas que aquele lançamento pagou: o estorno da quitação não mexe nas pagas antes, uma a uma.
+- **Alterar** só parcela em aberto, com vencimento novo de hoje em diante. O total atual acompanha; `original` e cada alteração ficam guardados.
+- **No resumo**, `total` (compromisso), `month.due` (vence no mês) e `month.paid` (despesa paga no mês, menos estornos) são medidas diferentes e não se somam.
+- **Concorrência:** toda operação atualiza a versão do compromisso (`rowversion`) na mesma gravação, inclusive o estorno do pagamento. De duas ao mesmo tempo, a segunda dá `409` e não grava nada.
+- **No banco:** tabelas `InstallmentPlans`, `PlanInstallments`, `InstallmentPayments` e `InstallmentChanges`, com FKs compostas para garantir o mesmo dono. O `SaveChanges` recusa parcelas que não somam o total e qualquer alteração no histórico.
+
+## Orçamento mensal
+
+Limites por categoria de despesa, em percentual da renda ou valor fixo, comparados com o realizado. Prefixo: `/api/v1/budgets/{AAAA-MM}`; mês sem orçamento dá `404`.
+
+| Rota | Corpo e resposta |
+|---|---|
+| `GET` | `200`: renda, totais e, por categoria, limite, realizado, restante, percentual consumido e situação |
+| `PUT` | `{ items: [{ categoryId, percent? ou amount? }] }` → `200`; troca a distribuição inteira (cria o orçamento, se não existe) |
+| `POST /copy` | `{ from? }` → `201`: copia os limites de outro mês (padrão: o anterior), sem as categorias arquivadas (`skippedCategories`) |
+| `POST /fix-income` e `/release-income` | `200`: preserva a renda confirmada até agora, ou volta a acompanhar |
+| `POST /close` e `/reopen` | `200`: congela renda e limites de um mês terminado, ou reabre |
+| `GET /closures` | `200`: histórico de fechamentos, com o que cada um congelou |
+
+- **Renda:** receitas confirmadas no mês, menos os estornos. Transferência, ajuste e previsto não entram. O recebido em VR, VA e VT fica fora (`benefits`), porque não é dinheiro livre; `income.sources` mostra a origem, fonte a fonte.
+- **Realizado:** as despesas do resumo mensal, inclusive as pagas com benefícios (parte em `realizedWithBenefits`). Compra no cartão conta no mês dela; pagar a fatura não conta. `realized` + `realizedWithoutBudget` é o total de despesas do mês.
+- **À parte, sem consumir o limite:** `pending` (lançamentos previstos) e `installmentsDue` (parcelas em aberto que vencem no mês).
+- **Limites:** os percentuais somam até 100%, e o que sobra aparece em `unallocatedPercent`. O percentual é arredondado para baixo, no centavo. O limite da principal inclui as subcategorias, e por isso as duas não podem ter limite no mesmo mês (`422`).
+- **Situação:** `WithinLimit` (abaixo de 80%), `Warning` (de 80% até 100%), `Reached` (100%), `Exceeded` (acima) e `NoIncome` (limite percentual num mês sem renda).
+- **Fechamento** é sempre uma ação do usuário: o fim do mês não congela nada, e lançamento retroativo continua mudando renda e limites. Depois de fechado, só o realizado acompanha os lançamentos. Reabrir preserva o fechamento anterior no histórico.
+- **Nada se repete sozinho**, e consultar não grava nada. Dá para planejar até 12 meses à frente.
+- **No banco:** tabelas `Budgets` (uma linha por usuário e mês), `BudgetItems`, `BudgetClosures` (no máximo um em vigor) e `BudgetClosureItems`. Duas alterações simultâneas: a segunda dá `409`.
+
 ## Requisitos pendentes (obrigatórios)
 
 - **Autenticação — próximos passos:** recuperação e troca de senha; MFA por app autenticador (opcional, além do código por e-mail); serviço de e-mail de produção; envio de e-mail em segundo plano (hoje o envio acontece durante a requisição, e o tempo de resposta pode variar); checagem de senha vazada (ex.: Have I Been Pwned, k-anonymity); Data Protection de produção (chaves em volume persistente e protegidas por certificado, ver "Publicação"); cache distribuído para o limite de reenvio se houver mais de uma instância.
@@ -328,4 +387,5 @@ Em Development nada disso é exigido; fora dele a API **não sobe** se faltar al
 - [x] Resumo mensal
 - [x] Recorrências (receitas e despesas que se repetem)
 - [x] Cartões de crédito e faturas
+- [x] Parcelamentos fora do cartão, orçamento mensal e relatórios de despesas
 - [x] CI com GitHub Actions

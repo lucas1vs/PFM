@@ -1,4 +1,6 @@
 using System.Globalization;
+using FluentValidation;
+using FluentValidation.Results;
 
 namespace PFM.Application.Reports;
 
@@ -11,6 +13,11 @@ internal static class ReportMonths
         DateOnly.TryParseExact(text, Format, CultureInfo.InvariantCulture, DateTimeStyles.None, out month);
 
     public static DateOnly Parse(string text) => DateOnly.ParseExact(text, Format, CultureInfo.InvariantCulture);
+
+    /// <summary>Mês vindo da rota ou da consulta, de 2000 a 2099: fora disso, 400 no campo <c>Month</c>.</summary>
+    public static DateOnly ParseOrThrow(string? text) => TryParse(text, out var month) && month.Year is >= 2000 and <= 2099
+        ? month
+        : throw new ValidationException([new ValidationFailure("Month", "Informe o mês no formato AAAA-MM, de 2000-01 a 2099-12.")]);
 
     public static string Text(DateOnly month) => month.ToString(Format, CultureInfo.InvariantCulture);
 
