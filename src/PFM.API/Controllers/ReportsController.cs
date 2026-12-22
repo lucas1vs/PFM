@@ -4,7 +4,7 @@ using PFM.Application.Reports;
 namespace PFM.API.Controllers;
 
 /// <summary>
-/// Relatórios do usuário logado, só leitura. Exige login (política padrão). O usuário vem da sessão, nunca de um
+/// Relatórios do usuário logado, só leitura (o histórico do patrimônio fica em <see cref="NetWorthController"/>). Exige login (política padrão). O usuário vem da sessão, nunca de um
 /// parâmetro. Erros: 400 parâmetros inválidos, 404 categoria inexistente ou de outro usuário, 422 categoria de receita.
 /// </summary>
 [ApiController]

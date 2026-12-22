@@ -1,6 +1,8 @@
+using System.Data;
 using System.Linq.Expressions;
 using Microsoft.AspNetCore.Identity;
 using Microsoft.AspNetCore.Identity.EntityFrameworkCore;
+using Microsoft.Data.SqlClient;
 using Microsoft.EntityFrameworkCore;
 using PFM.Application.Common;
 using PFM.Application.Common.Persistence;
@@ -10,6 +12,7 @@ using PFM.Domain.Categories;
 using PFM.Domain.Common;
 using PFM.Domain.CreditCards;
 using PFM.Domain.InstallmentPlans;
+using PFM.Domain.NetWorth;
 using PFM.Domain.Recurrences;
 using PFM.Domain.SavingsBoxes;
 using PFM.Domain.Transactions;
@@ -34,6 +37,11 @@ public sealed class AppDbContext(DbContextOptions<AppDbContext> options, ICurren
 {
     /// <summary>Nome do filtro global de isolamento por usuário.</summary>
     public const string UserIsolationFilter = "UserIsolation";
+
+    private const int ConsistentReadAttempts = 3;
+
+    /// <summary>Erro do SQL Server para a transação escolhida como vítima de um deadlock.</summary>
+    private const int DeadlockVictim = 1205;
 
     private bool _systemOperation;
 
@@ -77,6 +85,10 @@ public sealed class AppDbContext(DbContextOptions<AppDbContext> options, ICurren
 
     public DbSet<BudgetClosureItem> BudgetClosureItems => Set<BudgetClosureItem>();
 
+    public DbSet<NetWorthSnapshot> NetWorthSnapshots => Set<NetWorthSnapshot>();
+
+    public DbSet<NetWorthCorrection> NetWorthCorrections => Set<NetWorthCorrection>();
+
     /// <summary>
     /// Lido pelo EF Core a cada consulta (parametrizado por instância do contexto).
     /// Sem usuário autenticado vale null.
@@ -99,6 +111,37 @@ public sealed class AppDbContext(DbContextOptions<AppDbContext> options, ICurren
         _systemOperation = true;
         return new SystemOperationScope(this);
     }
+
+    /// <summary>
+    /// Transação <see cref="IsolationLevel.Serializable"/>: o que foi lido, inclusive a faixa em que uma linha nova entraria,
+    /// fica travado até o fim, e quem grava espera. READ COMMITTED (mesmo com versões de linha) só é consistente dentro de
+    /// cada consulta, e REPEATABLE READ deixa entrar linha nova. SNAPSHOT não bloquearia, mas exige mudar o banco
+    /// (<c>ALLOW_SNAPSHOT_ISOLATION</c>).
+    /// <para>
+    /// Se houver deadlock com uma gravação, o SQL Server desfaz a transação mais barata, em regra esta, que não gravou nada:
+    /// a leitura recomeça do zero.
+    /// </para>
+    /// </summary>
+    public async Task<T> ReadConsistentlyAsync<T>(Func<CancellationToken, Task<T>> read, CancellationToken cancellationToken = default)
+    {
+        for (var attempt = 1; ; attempt++)
+        {
+            try
+            {
+                await using var transaction = await Database.BeginTransactionAsync(IsolationLevel.Serializable, cancellationToken);
+                var result = await read(cancellationToken);
+                await transaction.CommitAsync(cancellationToken);
+                return result;
+            }
+            catch (Exception exception) when (attempt < ConsistentReadAttempts && IsDeadlock(exception))
+            {
+                // Tudo foi desfeito, e nada foi gravado: é só ler de novo.
+            }
+        }
+    }
+
+    private static bool IsDeadlock(Exception? exception) =>
+        exception is not null && (exception is SqlException { Number: DeadlockVictim } || IsDeadlock(exception.InnerException));
 
     protected override void OnModelCreating(ModelBuilder builder)
     {
@@ -126,6 +169,7 @@ public sealed class AppDbContext(DbContextOptions<AppDbContext> options, ICurren
         EnsureInstallmentPlansAreConsistent();
         EnsureSavingsBoxesAreConsistent();
         EnsureBudgetHistoryIsPreserved();
+        EnsureNetWorthHistoryIsPreserved();
         var categoryIds = TransactionCategoryIdsToCheck();
         EnsureTransactionCategoriesAreVisible(categoryIds, categoryIds.Count == 0 ? [] : VisibleCategoryIds(categoryIds).ToList());
         return base.SaveChanges(acceptAllChangesOnSuccess);
@@ -143,6 +187,7 @@ public sealed class AppDbContext(DbContextOptions<AppDbContext> options, ICurren
         EnsureInstallmentPlansAreConsistent();
         EnsureSavingsBoxesAreConsistent();
         EnsureBudgetHistoryIsPreserved();
+        EnsureNetWorthHistoryIsPreserved();
         var categoryIds = TransactionCategoryIdsToCheck();
         EnsureTransactionCategoriesAreVisible(categoryIds, categoryIds.Count == 0 ? [] : await VisibleCategoryIds(categoryIds).ToListAsync(cancellationToken));
         return await base.SaveChangesAsync(acceptAllChangesOnSuccess, cancellationToken);
@@ -359,6 +404,15 @@ public sealed class AppDbContext(DbContextOptions<AppDbContext> options, ICurren
                 || (e.State == EntityState.Modified && e.Property(b => b.Month).IsModified)))
         {
             throw new DomainException("O histórico de um orçamento não pode ser alterado nem apagado.");
+        }
+    }
+
+    /// <summary>O patrimônio registrado e as correções dele nunca mudam nem são apagados: corrigir cria outro registro.</summary>
+    private void EnsureNetWorthHistoryIsPreserved()
+    {
+        if (ChangesOutside<NetWorthSnapshot>(nameof(NetWorthSnapshot.CorrectionCount)) || ChangesOutside<NetWorthCorrection>())
+        {
+            throw new DomainException("O histórico do patrimônio não pode ser alterado nem apagado.");
         }
     }
 

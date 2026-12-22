@@ -43,4 +43,24 @@ internal static class CardStatements
         return invoices.GroupBy(i => i.CardId).ToDictionary(card => card.Key, card => new CardStatement(card.Select(i =>
             new InvoiceEntries(i, installments.GetValueOrDefault(i.Id), refunds.GetValueOrDefault(i.Id), payments.GetValueOrDefault(i.Id)))));
     }
+
+    /// <summary>
+    /// Quanto se devia em cada cartão ao fim do dia: compras (inteiras, com as parcelas futuras) menos estornos e pagamentos
+    /// até lá. É o <see cref="CardStatement.UsedLimit"/> naquela data; negativo é crédito. Cartão sem movimento não aparece.
+    /// </summary>
+    public static async Task<Dictionary<Guid, decimal>> DebtsAsync(IAppDbContext db, DateOnly until, CancellationToken cancellationToken)
+    {
+        var purchases = db.CardPurchases.AsNoTracking().Where(p => p.Date <= until)
+            .Select(p => new { p.CardId, Amount = p.TotalAmount });
+        var refunds = db.CardRefunds.AsNoTracking().Where(r => r.Date <= until)
+            .Select(r => new { r.CardId, Amount = -r.Amount });
+        var payments = db.Transactions.AsNoTracking()
+            .Where(t => t.Type == TransactionType.CardPayment && t.Status == TransactionStatus.Confirmed && t.Date <= until)
+            .Join(db.CardInvoices, t => t.CardInvoiceId, i => i.Id, (t, i) => new { i.CardId, Amount = t.ReversalOfId == null ? -t.Amount : t.Amount });
+
+        return await purchases.Concat(refunds).Concat(payments)
+            .GroupBy(m => m.CardId)
+            .Select(g => new { g.Key, Total = g.Sum(m => m.Amount) })
+            .ToDictionaryAsync(x => x.Key, x => x.Total, cancellationToken);
+    }
 }

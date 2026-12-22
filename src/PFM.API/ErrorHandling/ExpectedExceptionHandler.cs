@@ -23,6 +23,7 @@ namespace PFM.API.ErrorHandling;
 /// <item>violação dos índices únicos das ocorrências de recorrência → 409 (geração simultânea);</item>
 /// <item>violação do índice único da fatura do cartão (duas operações criando a mesma fatura) → 409;</item>
 /// <item>violação dos índices únicos do orçamento (duas requisições criando ou fechando o mesmo mês) → 409;</item>
+/// <item>violação dos índices únicos do patrimônio registrado (duas correções simultâneas) → 409;</item>
 /// <item><see cref="DuplicateNameException"/> e violação (2601/2627) de um dos índices únicos de nome de
 /// <c>FinancialSources</c>, <c>Categories</c> e <c>CreditCards</c> → 409. Índice único de outras tabelas (ex.: e-mail em AspNetUsers
 /// num cadastro simultâneo) continua 500: o /register nunca pode revelar que o e-mail existe;</item>
@@ -74,6 +75,16 @@ internal sealed class ExpectedExceptionHandler(
 
     /// <summary>Índice único do encerramento em vigor: a mesma caixinha encerrada duas vezes ao mesmo tempo (conferido por teste).</summary>
     public const string SavingsBoxClosureIndex = "IX_SavingsBoxClosures_SavingsBoxId";
+
+    /// <summary>
+    /// Índices únicos do patrimônio. O do mês repetido o serviço já resolve, devolvendo o registro existente; o da correção
+    /// aparece quando duas são feitas ao mesmo tempo (conferido por teste).
+    /// </summary>
+    public static readonly IReadOnlySet<string> NetWorthIndexes = new HashSet<string>(StringComparer.Ordinal)
+    {
+        "IX_NetWorthSnapshots_UserId_Month",
+        "IX_NetWorthCorrections_SnapshotId_Number",
+    };
 
     /// <summary>Erros do SQL Server para chave duplicada: 2601 (índice único) e 2627 (constraint UNIQUE/PK).</summary>
     private static readonly int[] UniqueViolationNumbers = [2601, 2627];
@@ -135,7 +146,7 @@ internal sealed class ExpectedExceptionHandler(
             Problem(StatusCodes.Status409Conflict, ConcurrentEditTitle, ConcurrentGenerationDetail),
         DbUpdateException update when IsUniqueViolation(update, CardInvoiceIndex) =>
             Problem(StatusCodes.Status409Conflict, ConcurrentEditTitle, ConcurrentCardDetail),
-        DbUpdateException update when BudgetIndexes.Append(SavingsBoxClosureIndex).Any(index => IsUniqueViolation(update, index)) =>
+        DbUpdateException update when BudgetIndexes.Concat(NetWorthIndexes).Append(SavingsBoxClosureIndex).Any(index => IsUniqueViolation(update, index)) =>
             Problem(StatusCodes.Status409Conflict, ConcurrentEditTitle, ConcurrentEditDetail),
         DbUpdateException update when IsDuplicateNameViolation(update) =>
             Problem(StatusCodes.Status409Conflict, DuplicateNameTitle, detail: null),

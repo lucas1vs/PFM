@@ -160,7 +160,7 @@ public sealed class SavingsBoxPersistenceTests(SqlServerFixture database)
         var migrator = admin.GetService<IMigrator>();
         try
         {
-            await migrator.MigrateAsync();
+            await migrator.MigrateAsync("AddSavingsBoxes"); // as migrations seguintes têm as próprias regras de volta
             var userId = await database.CreateUserAsync(name);
             await SeedAsync(userId, name, scenario);
             var before = await SnapshotAsync(admin);
@@ -168,7 +168,7 @@ public sealed class SavingsBoxPersistenceTests(SqlServerFixture database)
             var ex = await Assert.ThrowsAsync<SqlException>(() => migrator.MigrateAsync("AddInstallmentPlansAndBudgets"));
             Assert.Contains("Nada foi alterado", ex.Message, StringComparison.Ordinal);
             Assert.Equal(before, await SnapshotAsync(admin));
-            Assert.Empty(await admin.Database.GetPendingMigrationsAsync());
+            Assert.EndsWith("_AddSavingsBoxes", (await admin.Database.GetAppliedMigrationsAsync()).Last(), StringComparison.Ordinal);
             await using (var context = database.CreateContext(userId, name))
             {
                 Assert.True(await context.SavingsBoxes.AnyAsync());

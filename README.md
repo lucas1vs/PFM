@@ -1,6 +1,6 @@
 # PFM — Personal Finance Manager
 
-API REST para gestão de finanças pessoais: fontes financeiras (contas, carteiras), categorias, receitas, despesas, transferências, recorrências, cartões de crédito com faturas, parcelamentos fora do cartão, orçamento mensal e caixinhas, com saldo calculado a partir do histórico e isolamento total dos dados de cada usuário.
+API REST para gestão de finanças pessoais: fontes financeiras (contas, carteiras), categorias, receitas, despesas, transferências, recorrências, cartões de crédito com faturas, parcelamentos fora do cartão, orçamento mensal, caixinhas e patrimônio líquido, com saldo calculado a partir do histórico e isolamento total dos dados de cada usuário.
 
 > 🚧 Em desenvolvimento. Este README é atualizado a cada etapa.
 
@@ -47,11 +47,11 @@ tests/
   | operação não permitida sobre um registro visível (ex.: alterar categoria global) | `403` |
   | registro inexistente ou de outro usuário (inclusive dono forjado: `OwnershipViolationException` ou `DbUpdateConcurrencyException`) | `404`, sem revelar qual dos dois |
   | nome duplicado (checagem do caso de uso, ou erro 2601/2627 nos índices únicos de nome de `FinancialSources`, `Categories` e `CreditCards`) | `409` |
-  | edição simultânea de um registro com versão (`rowversion`: lançamentos, recorrências, cartões, parcelamentos, orçamentos e caixinhas), duas operações ao mesmo tempo no mesmo cartão (inclusive a criação da mesma fatura, índice `IX_CardInvoices_CardId_CycleMonth`), segundo estorno do mesmo lançamento (índice `IX_Transactions_ReversalOfId`) ou geração simultânea da mesma ocorrência (índices `IX_RecurrenceOccurrences_RecurrenceId_ScheduledDate` e `IX_RecurrenceOccurrences_TransactionId`) ou o mesmo mês de orçamento criado ou fechado duas vezes (índices `IX_Budgets_UserId_Month`, `IX_BudgetItems_BudgetId_CategoryId` e `IX_BudgetClosures_BudgetId`) ou a mesma caixinha encerrada duas vezes (índice `IX_SavingsBoxClosures_SavingsBoxId`) | `409` |
+  | edição simultânea de um registro com versão (`rowversion`: lançamentos, recorrências, cartões, parcelamentos, orçamentos, caixinhas e patrimônio registrado), duas operações ao mesmo tempo no mesmo cartão (inclusive a criação da mesma fatura, índice `IX_CardInvoices_CardId_CycleMonth`), segundo estorno do mesmo lançamento (índice `IX_Transactions_ReversalOfId`) ou geração simultânea da mesma ocorrência (índices `IX_RecurrenceOccurrences_RecurrenceId_ScheduledDate` e `IX_RecurrenceOccurrences_TransactionId`) ou o mesmo mês de orçamento criado ou fechado duas vezes (índices `IX_Budgets_UserId_Month`, `IX_BudgetItems_BudgetId_CategoryId` e `IX_BudgetClosures_BudgetId`) ou a mesma caixinha encerrada duas vezes (índice `IX_SavingsBoxClosures_SavingsBoxId`) ou duas correções simultâneas do mesmo patrimônio registrado (índice `IX_NetWorthCorrections_SnapshotId_Number`) | `409` |
   | regra de negócio (ex.: arquivar o que já está arquivado) | `422` com a mensagem da regra |
   | qualquer outro erro | `500` genérico com `traceId` |
 - Índice único de outras tabelas (ex.: e-mail em `AspNetUsers` num cadastro simultâneo) continua `500`: o `/register` nunca revela que um e-mail existe. A lista dos índices que viram `409` é conferida por teste contra o modelo do EF Core.
-- `DbUpdateConcurrencyException`: em entidade sem versão (fontes e categorias, onde o único token é o `UserId`) a falha só acontece com dono forjado e vira `404`; em entidade com `rowversion` (lançamentos, recorrências, cartões, parcelamentos, orçamentos e caixinhas) é edição simultânea de verdade e vira `409` ("recarregue e tente de novo").
+- `DbUpdateConcurrencyException`: em entidade sem versão (fontes e categorias, onde o único token é o `UserId`) a falha só acontece com dono forjado e vira `404`; em entidade com `rowversion` (lançamentos, recorrências, cartões, parcelamentos, orçamentos, caixinhas e patrimônio registrado) é edição simultânea de verdade e vira `409` ("recarregue e tente de novo").
 - Enums trafegam como texto, no JSON (`"BankAccount"`, `"Expense"`) e na query string ou rota (`?kind=Expense`), sem diferenciar maiúsculas; número (`?kind=2`) ou valor inexistente dá `400` com `"Valor inválido."` no campo.
 - Nenhum projeto (Domain, Application, Infrastructure, API) usa operações em lote (`ExecuteUpdate`/`ExecuteDelete`), SQL cru (`FromSql`/`ExecuteSql`/`SqlQuery`) nem `IgnoreQueryFilters()` fora das exceções abaixo: isso contornaria o isolamento por usuário, a proteção de dono e as validações do `SaveChanges`. Um teste de arquitetura lê o IL dos quatro projetos e falha se aparecer uma chamada nova, ou se uma exceção listada deixar de existir. **Exceções ao isolamento** (cada uma com testes próprios):
   - `AppUserManager.AccessFailedAsync` → `ExecuteUpdateAsync`: contagem atômica de tentativas erradas de login (`AspNetUsers` não tem filtro por usuário).
@@ -363,6 +363,40 @@ Dinheiro separado para uma reserva, um objetivo ou uma compra, com meta e prazo 
 - **No banco:** tabela `SavingsBoxes`, com o mesmo id da fonte (`FinancialSources`, tipo `SavingsBox`) que guarda o nome, a situação e o dinheiro. FKs compostas garantem o mesmo dono da fonte vinculada, do saldo inicial, da recorrência e dos encerramentos (`SavingsBoxClosures`, só com inclusão e data de reabertura).
 - **Desfazer a migration `AddSavingsBoxes`:** com qualquer caixinha cadastrada, ela para com erro antes de alterar o banco. `scripts/sql/release-savings-boxes.sql` faz o tratamento explícito: transforma as caixinhas em fontes comuns, sem mexer em lançamentos nem saldos (o que se perde está no próprio script). Se for gerar o SQL da reversão com `dotnet ef migrations script`, rode com `sqlcmd -b`, para parar no erro.
 
+## Patrimônio líquido
+
+Quanto o usuário tem, quanto deve e a evolução mês a mês. Prefixo: `/api/v1/reports/net-worth`. Todas as rotas exigem login (e `X-CSRF-TOKEN` nas que gravam); registro de outro usuário não aparece.
+
+| Rota | Corpo e resposta |
+|---|---|
+| `GET` | `200`, com a situação de hoje: `referenceDate`, `netWorth`, `assets` e `liabilities`, cada grupo com `total` e `items` |
+| `GET /history?from=AAAA-MM&to=AAAA-MM` | `200`: os meses registrados no período (até 60 meses), do mais antigo para o mais novo; mês sem registro não aparece |
+| `POST /snapshots` | `{ month }` → `201`: registra o fim de um mês já terminado; se já existe, `200` com o existente, sem recalcular |
+| `GET /snapshots/{AAAA-MM}` | `200`; mês sem registro: `404` |
+| `POST /snapshots/{AAAA-MM}/corrections` | `{ reason? }` → `201`: recalcula e guarda a correção; se nada mudou, `422` |
+
+**Patrimônio líquido = ativos − passivos.** Nada disso é armazenado como saldo: é a soma do que os outros módulos já calculam.
+
+| Grupo | O que entra |
+|---|---|
+| `assets.generalMoney` | saldo das contas, do dinheiro em carteira e das outras fontes |
+| `assets.benefits` | VR, VA e VT, à parte porque não são dinheiro livre |
+| `assets.savingsBoxes` | saldo das caixinhas; o depósito já saiu da conta, então nada conta duas vezes |
+| `assets.cardCredits` | crédito a favor em cada cartão, como o de uma compra estornada depois de paga; à parte porque não é saldo bancário |
+| `liabilities.creditCards` | tudo o que ainda se deve em cada cartão, inclusive as parcelas das próximas faturas (o `usedLimit` do cartão) |
+| `liabilities.installmentPlans` | parcelas em aberto dos parcelamentos fora do cartão (o `remaining` de cada compromisso) |
+| `liabilities.otherObligations` | fontes com saldo negativo, como o cheque especial |
+
+- **Só o confirmado conta.** Previstos, orçamento e recorrências não entram. Fontes e cartões arquivados continuam contando.
+- **Pagar fatura ou parcela não muda o patrimônio:** o dinheiro e a dívida descem juntos. O que muda é a compra no cartão, na data dela, ou o cadastro do parcelamento.
+- **Crédito no cartão é ativo**, identificado por cartão: o cartão está nos ativos ou nos passivos, nunca nos dois, e o crédito de um não abate a dívida de outro. Uma compra nova consome primeiro o crédito do próprio cartão.
+- **Registro mensal** é uma fotografia do último dia do mês, criada só por ação do usuário. Mês atual ou futuro dá `422`, e mês sem nada registrado até o fim dele também: nenhum valor é inventado.
+- **Mês passado registrado depois** usa as datas: lançamentos, compras e estornos pela data deles; cancelamento e mudança de valor de parcela, pelo dia em que foram feitos. O parcelamento conta desde o cadastro ou o primeiro vencimento, o que vier antes.
+- **Lançamento retroativo não altera o registro.** A correção é explícita e numerada: `values` passa a ser o recalculado, `original` nunca muda, e `corrections` guarda todas, com data e motivo.
+- **Concorrência:** de dois registros simultâneos do mesmo mês, um é gravado e os dois respondem com ele. De duas correções simultâneas, a segunda dá `409`.
+- **Leitura consistente:** a situação de hoje, o registro e a correção leem todos os grupos numa transação `Serializable`, só de leitura e curta. Um pagamento gravado no meio entra inteiro ou não entra; quem grava nos mesmos dados espera a leitura terminar, e num deadlock a leitura recomeça (até 3 tentativas).
+- **No banco:** tabelas `NetWorthSnapshots` (uma linha por usuário e mês) e `NetWorthCorrections`. Checks garantem que os totais são a soma dos grupos, e o `SaveChanges` recusa alterar ou apagar o histórico. Desfazer a migration com algum registro para com erro, sem mudar nada.
+
 ## Requisitos pendentes (obrigatórios)
 
 - **Autenticação — próximos passos:** recuperação e troca de senha; MFA por app autenticador (opcional, além do código por e-mail); serviço de e-mail de produção; envio de e-mail em segundo plano (hoje o envio acontece durante a requisição, e o tempo de resposta pode variar); checagem de senha vazada (ex.: Have I Been Pwned, k-anonymity); Data Protection de produção (chaves em volume persistente e protegidas por certificado, ver "Publicação"); cache distribuído para o limite de reenvio se houver mais de uma instância.
@@ -430,5 +464,5 @@ Em Development nada disso é exigido; fora dele a API **não sobe** se faltar al
 - [x] Cartões de crédito e faturas
 - [x] Parcelamentos fora do cartão, orçamento mensal e relatórios de despesas
 - [x] Caixinhas e reservas, com depósito recorrente
-- [ ] Patrimônio líquido (fontes, caixinhas, faturas e parcelamentos)
+- [x] Patrimônio líquido, com registro mensal e correções
 - [x] CI com GitHub Actions

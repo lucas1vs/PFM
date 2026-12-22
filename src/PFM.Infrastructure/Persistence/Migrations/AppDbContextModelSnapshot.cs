@@ -16,7 +16,7 @@ partial class AppDbContextModelSnapshot : ModelSnapshot
     // If you encounter a merge conflict in the line below, it means you need to
     // discard one of the migration branches and recreate its migrations on top of
     // the other branch. See https://aka.ms/efcore-docs-migrations-conflicts for more info.
-    public override string LastMigrationId => "20261222205206_AddSavingsBoxes";
+    public override string LastMigrationId => "20261222215210_AddNetWorthSnapshots";
 
     protected override void BuildModel(ModelBuilder modelBuilder)
     {
@@ -883,6 +883,159 @@ partial class AppDbContextModelSnapshot : ModelSnapshot
                     });
             });
 
+        modelBuilder.Entity("PFM.Domain.NetWorth.NetWorthCorrection", b =>
+            {
+                b.Property<Guid>("Id")
+                    .HasColumnType("uniqueidentifier");
+
+                b.Property<decimal>("Benefits")
+                    .HasPrecision(18, 2)
+                    .HasColumnType("decimal(18,2)");
+
+                b.Property<decimal>("CardCredits")
+                    .HasPrecision(18, 2)
+                    .HasColumnType("decimal(18,2)");
+
+                b.Property<DateTimeOffset>("CreatedAt")
+                    .HasColumnType("datetimeoffset");
+
+                b.Property<decimal>("CreditCards")
+                    .HasPrecision(18, 2)
+                    .HasColumnType("decimal(18,2)");
+
+                b.Property<decimal>("GeneralMoney")
+                    .HasPrecision(18, 2)
+                    .HasColumnType("decimal(18,2)");
+
+                b.Property<decimal>("InstallmentPlans")
+                    .HasPrecision(18, 2)
+                    .HasColumnType("decimal(18,2)");
+
+                b.Property<decimal>("NetWorth")
+                    .HasPrecision(18, 2)
+                    .HasColumnType("decimal(18,2)");
+
+                b.Property<int>("Number")
+                    .HasColumnType("int");
+
+                b.Property<decimal>("OtherObligations")
+                    .HasPrecision(18, 2)
+                    .HasColumnType("decimal(18,2)");
+
+                b.Property<string>("Reason")
+                    .HasMaxLength(200)
+                    .HasColumnType("nvarchar(200)");
+
+                b.Property<decimal>("SavingsBoxes")
+                    .HasPrecision(18, 2)
+                    .HasColumnType("decimal(18,2)");
+
+                b.Property<Guid>("SnapshotId")
+                    .HasColumnType("uniqueidentifier");
+
+                b.Property<decimal>("TotalAssets")
+                    .HasPrecision(18, 2)
+                    .HasColumnType("decimal(18,2)");
+
+                b.Property<decimal>("TotalLiabilities")
+                    .HasPrecision(18, 2)
+                    .HasColumnType("decimal(18,2)");
+
+                b.Property<Guid>("UserId")
+                    .IsConcurrencyToken()
+                    .HasColumnType("uniqueidentifier");
+
+                b.HasKey("Id");
+
+                b.HasIndex("SnapshotId", "Number")
+                    .IsUnique();
+
+                b.HasIndex("UserId", "SnapshotId");
+
+                b.ToTable("NetWorthCorrections", t =>
+                    {
+                        t.HasCheckConstraint("CK_NetWorthCorrections_Number", "[Number] >= 1");
+
+                        t.HasCheckConstraint("CK_NetWorthCorrections_Totals", "[GeneralMoney] >= 0 AND [Benefits] >= 0 AND [SavingsBoxes] >= 0 AND [CardCredits] >= 0 AND [CreditCards] >= 0 AND [InstallmentPlans] >= 0 AND [OtherObligations] >= 0 AND [TotalAssets] = [GeneralMoney] + [Benefits] + [SavingsBoxes] + [CardCredits] AND [TotalLiabilities] = [CreditCards] + [InstallmentPlans] + [OtherObligations] AND [NetWorth] = [TotalAssets] - [TotalLiabilities]");
+                    });
+            });
+
+        modelBuilder.Entity("PFM.Domain.NetWorth.NetWorthSnapshot", b =>
+            {
+                b.Property<Guid>("Id")
+                    .HasColumnType("uniqueidentifier");
+
+                b.Property<decimal>("Benefits")
+                    .HasPrecision(18, 2)
+                    .HasColumnType("decimal(18,2)");
+
+                b.Property<decimal>("CardCredits")
+                    .HasPrecision(18, 2)
+                    .HasColumnType("decimal(18,2)");
+
+                b.Property<int>("CorrectionCount")
+                    .HasColumnType("int");
+
+                b.Property<DateTimeOffset>("CreatedAt")
+                    .HasColumnType("datetimeoffset");
+
+                b.Property<decimal>("CreditCards")
+                    .HasPrecision(18, 2)
+                    .HasColumnType("decimal(18,2)");
+
+                b.Property<decimal>("GeneralMoney")
+                    .HasPrecision(18, 2)
+                    .HasColumnType("decimal(18,2)");
+
+                b.Property<decimal>("InstallmentPlans")
+                    .HasPrecision(18, 2)
+                    .HasColumnType("decimal(18,2)");
+
+                b.Property<DateOnly>("Month")
+                    .HasColumnType("date");
+
+                b.Property<decimal>("NetWorth")
+                    .HasPrecision(18, 2)
+                    .HasColumnType("decimal(18,2)");
+
+                b.Property<decimal>("OtherObligations")
+                    .HasPrecision(18, 2)
+                    .HasColumnType("decimal(18,2)");
+
+                b.Property<decimal>("SavingsBoxes")
+                    .HasPrecision(18, 2)
+                    .HasColumnType("decimal(18,2)");
+
+                b.Property<decimal>("TotalAssets")
+                    .HasPrecision(18, 2)
+                    .HasColumnType("decimal(18,2)");
+
+                b.Property<decimal>("TotalLiabilities")
+                    .HasPrecision(18, 2)
+                    .HasColumnType("decimal(18,2)");
+
+                b.Property<Guid>("UserId")
+                    .IsConcurrencyToken()
+                    .HasColumnType("uniqueidentifier");
+
+                b.Property<byte[]>("Version")
+                    .IsConcurrencyToken()
+                    .ValueGeneratedOnAddOrUpdate()
+                    .HasColumnType("rowversion");
+
+                b.HasKey("Id");
+
+                b.HasIndex("UserId", "Month")
+                    .IsUnique();
+
+                b.ToTable("NetWorthSnapshots", t =>
+                    {
+                        t.HasCheckConstraint("CK_NetWorthSnapshots_Month", "DAY([Month]) = 1");
+
+                        t.HasCheckConstraint("CK_NetWorthSnapshots_Totals", "[GeneralMoney] >= 0 AND [Benefits] >= 0 AND [SavingsBoxes] >= 0 AND [CardCredits] >= 0 AND [CreditCards] >= 0 AND [InstallmentPlans] >= 0 AND [OtherObligations] >= 0 AND [TotalAssets] = [GeneralMoney] + [Benefits] + [SavingsBoxes] + [CardCredits] AND [TotalLiabilities] = [CreditCards] + [InstallmentPlans] + [OtherObligations] AND [NetWorth] = [TotalAssets] - [TotalLiabilities]");
+                    });
+            });
+
         modelBuilder.Entity("PFM.Domain.Recurrences.Recurrence", b =>
             {
                 b.Property<Guid>("Id")
@@ -1591,6 +1744,32 @@ partial class AppDbContextModelSnapshot : ModelSnapshot
                     .OnDelete(DeleteBehavior.Restrict)
                     .IsRequired()
                     .HasConstraintName("FK_PlanInstallments_InstallmentPlans_UserId_PlanId");
+            });
+
+        modelBuilder.Entity("PFM.Domain.NetWorth.NetWorthCorrection", b =>
+            {
+                b.HasOne("PFM.Infrastructure.Identity.AppUser", null)
+                    .WithMany()
+                    .HasForeignKey("UserId")
+                    .OnDelete(DeleteBehavior.Restrict)
+                    .IsRequired();
+
+                b.HasOne("PFM.Domain.NetWorth.NetWorthSnapshot", null)
+                    .WithMany()
+                    .HasForeignKey("UserId", "SnapshotId")
+                    .HasPrincipalKey("UserId", "Id")
+                    .OnDelete(DeleteBehavior.Restrict)
+                    .IsRequired()
+                    .HasConstraintName("FK_NetWorthCorrections_NetWorthSnapshots_UserId_SnapshotId");
+            });
+
+        modelBuilder.Entity("PFM.Domain.NetWorth.NetWorthSnapshot", b =>
+            {
+                b.HasOne("PFM.Infrastructure.Identity.AppUser", null)
+                    .WithMany()
+                    .HasForeignKey("UserId")
+                    .OnDelete(DeleteBehavior.Restrict)
+                    .IsRequired();
             });
 
         modelBuilder.Entity("PFM.Domain.Recurrences.Recurrence", b =>

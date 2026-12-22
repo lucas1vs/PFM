@@ -4,6 +4,7 @@ using PFM.Domain.Budgets;
 using PFM.Domain.Categories;
 using PFM.Domain.CreditCards;
 using PFM.Domain.InstallmentPlans;
+using PFM.Domain.NetWorth;
 using PFM.Domain.Recurrences;
 using PFM.Domain.SavingsBoxes;
 using PFM.Domain.Transactions;
@@ -58,6 +59,17 @@ public interface IAppDbContext
     DbSet<BudgetClosure> BudgetClosures { get; }
 
     DbSet<BudgetClosureItem> BudgetClosureItems { get; }
+
+    DbSet<NetWorthSnapshot> NetWorthSnapshots { get; }
+
+    DbSet<NetWorthCorrection> NetWorthCorrections { get; }
+
+    /// <summary>
+    /// Executa várias consultas como se fossem um instante só: nenhuma gravação de outra requisição aparece pela metade. Só
+    /// para leitura (nada de <see cref="SaveChangesAsync"/> dentro), porque pode ser repetida. Bloqueia por um momento quem
+    /// grava nos mesmos dados: use só quando o resultado depende de várias consultas concordarem entre si.
+    /// </summary>
+    Task<T> ReadConsistentlyAsync<T>(Func<CancellationToken, Task<T>> read, CancellationToken cancellationToken = default);
 
     Task<int> SaveChangesAsync(CancellationToken cancellationToken = default);
 }

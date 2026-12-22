@@ -1,4 +1,5 @@
 using Microsoft.EntityFrameworkCore;
+using PFM.Application.Common;
 using PFM.Application.Common.Persistence;
 using PFM.Domain.InstallmentPlans;
 
@@ -37,5 +38,34 @@ internal static class PlanStatements
             .ToLookup(p => p.Items[0].PlanId);
 
         return plans.Select(p => new PlanStatement(p, installments[p.Id], payments[p.Id])).ToList();
+    }
+
+    /// <summary>
+    /// Quanto faltava pagar em cada compromisso ao fim do dia; o quitado não aparece. Com a data de hoje, é o
+    /// <see cref="PlanStatement.Remaining"/>. Para uma data passada:
+    /// <list type="bullet">
+    /// <item>o compromisso conta desde o cadastro ou desde o primeiro vencimento, o que vier antes;</item>
+    /// <item>pagamento e estorno valem pela data do lançamento; cancelamento e mudança de valor, pelo dia em que foram feitos;</item>
+    /// <item>parcela paga antes do PFM nunca conta, porque a data do pagamento não é conhecida.</item>
+    /// </list>
+    /// </summary>
+    public static async Task<Dictionary<Guid, decimal>> RemainingAsync(IAppDbContext db, DateOnly date, CancellationToken cancellationToken)
+    {
+        var end = BrasiliaTime.EndOf(date);
+        var open = await db.PlanInstallments.AsNoTracking()
+            .Where(i => !i.PaidBeforeTracking && (i.CanceledAt == null || i.CanceledAt >= end))
+            .Where(i => db.InstallmentPlans.Any(p => p.Id == i.PlanId && (p.CreatedAt < end || p.FirstDueDate <= date)))
+            .Where(i => !db.InstallmentPayments.Any(p => p.InstallmentId == i.Id
+                && db.Transactions.Any(t => t.Id == p.TransactionId && t.Date <= date)
+                && !db.Transactions.Any(r => r.ReversalOfId == p.TransactionId && r.Date <= date)))
+            .Select(i => new
+            {
+                i.PlanId,
+                // Mudou depois da data: o valor de então é o anterior à primeira mudança posterior.
+                Amount = db.InstallmentChanges.Where(c => c.InstallmentId == i.Id && c.CreatedAt >= end)
+                    .OrderBy(c => c.CreatedAt).Select(c => (decimal?)c.PreviousAmount).FirstOrDefault() ?? i.Amount,
+            })
+            .ToListAsync(cancellationToken);
+        return open.GroupBy(i => i.PlanId).ToDictionary(g => g.Key, g => g.Sum(i => i.Amount));
     }
 }
