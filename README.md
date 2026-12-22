@@ -318,7 +318,7 @@ Limites por categoria de despesa, em percentual da renda ou valor fixo, comparad
 - **À parte, sem consumir o limite:** `pending` (lançamentos previstos) e `installmentsDue` (parcelas em aberto que vencem no mês).
 - **Limites:** os percentuais somam até 100%, e o que sobra aparece em `unallocatedPercent`. O percentual é arredondado para baixo, no centavo. O limite da principal inclui as subcategorias, e por isso as duas não podem ter limite no mesmo mês (`422`).
 - **Situação:** `WithinLimit` (abaixo de 80%), `Warning` (de 80% até 100%), `Reached` (100%), `Exceeded` (acima) e `NoIncome` (limite percentual num mês sem renda).
-- **Fechamento** é sempre uma ação do usuário: o fim do mês não congela nada, e lançamento retroativo continua mudando renda e limites. Depois de fechado, só o realizado acompanha os lançamentos. Reabrir preserva o fechamento anterior no histórico.
+- **Fechamento** é sempre uma ação do usuário: o fim do mês não congela nada, e lançamento retroativo continua mudando renda e limites. Depois de fechado, só o realizado acompanha os lançamentos. A renda aparece com `isFixed: true` e `fixedAt` igual a `closedAt`, mesmo sem ter sido fixada antes. Reabrir preserva o fechamento anterior no histórico.
 - **Nada se repete sozinho**, e consultar não grava nada. Dá para planejar até 12 meses à frente.
 - **No banco:** tabelas `Budgets` (uma linha por usuário e mês), `BudgetItems`, `BudgetClosures` (no máximo um em vigor) e `BudgetClosureItems`. Duas alterações simultâneas: a segunda dá `409`.
 

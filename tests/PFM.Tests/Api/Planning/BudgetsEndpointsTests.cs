@@ -209,6 +209,39 @@ public sealed class BudgetsEndpointsTests(SqlServerFixture database) : PlanningA
         Assert.Equal([1000m, 200m], history.Select(c => c.Items.Single().Limit));
     }
 
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task RendaFixa_EADataDela_EmCadaSituacaoDoMes(bool fixedByUser)
+    {
+        await IncomeAsync(1000m, D(2026, 6, 1));
+        await SetAsync(June, Percent(Lazer, 10m));
+        AssertIncome(await GetAsync(June), considered: 1000m, fixedAt: null);
+
+        DateTimeOffset? manual = null;
+        if (fixedByUser)
+        {
+            manual = Clock.GetUtcNow();
+            AssertIncome(await DoAsync(June, "fix-income"), 1000m, manual);
+        }
+
+        // O mês termina, ainda aberto: só a fixação do usuário conta, na data dela.
+        Clock.Set(2026, 7, 5);
+        AssertIncome(await GetAsync(June), 1000m, manual);
+
+        // Fechado: a renda está congelada nos dois casos, desde o fechamento.
+        var closedAt = Clock.GetUtcNow();
+        AssertIncome(await DoAsync(June, "close"), 1000m, closedAt);
+        Clock.Set(2026, 7, 6);
+        await IncomeAsync(500m, D(2026, 6, 30));
+        var closed = await GetAsync(June);
+        AssertIncome(closed, 1000m, closedAt);
+        Assert.Equal(closedAt, closed.ClosedAt);
+
+        // Reaberto: volta ao que era antes de fechar.
+        AssertIncome(await DoAsync(June, "reopen"), fixedByUser ? 1000m : 1500m, manual);
+    }
+
     [Fact]
     public async Task Copiar_LevaOsLimites_PulaArquivada_ENaoSobrescreve()
     {
@@ -272,6 +305,9 @@ public sealed class BudgetsEndpointsTests(SqlServerFixture database) : PlanningA
     }
 
     // ---------- Apoio ----------
+
+    private static void AssertIncome(BudgetResponse budget, decimal considered, DateTimeOffset? fixedAt) =>
+        Assert.Equal((considered, fixedAt is not null, fixedAt), (budget.Income.Considered, budget.Income.IsFixed, budget.Income.FixedAt));
 
     private static object Percent(Guid categoryId, decimal percent) => new { categoryId, percent };
 

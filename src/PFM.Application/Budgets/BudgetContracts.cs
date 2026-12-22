@@ -26,7 +26,8 @@ public sealed record BudgetResponse(
 
 /// <summary>
 /// De onde vem a renda. <c>Considered</c> é a usada nos percentuais: a congelada no fechamento, a fixada ou, sem nenhuma
-/// delas, a <c>Confirmed</c>. <c>Confirmed</c> são as receitas confirmadas no mês, já com os estornos, sem os benefícios
+/// delas, a <c>Confirmed</c>. <c>IsFixed</c> e <c>FixedAt</c> dizem se ela está congelada e desde quando: no mês fechado, desde
+/// o fechamento, mesmo que o usuário a tenha fixado antes. <c>Confirmed</c> são as receitas confirmadas no mês, já com os estornos, sem os benefícios
 /// (<c>Benefits</c>: VR, VA e VT). <c>Sources</c> detalha as duas, fonte a fonte.
 /// </summary>
 public sealed record BudgetIncome(

@@ -241,7 +241,7 @@ public sealed class BudgetService(
             ReportMonths.Text(month),
             budget.IsClosed,
             budget.ClosedAt,
-            new BudgetIncome(income, budget.FixedIncome is not null, budget.IncomeFixedAt, confirmed,
+            new BudgetIncome(income, budget.IsClosed || budget.FixedIncome is not null, budget.ClosedAt ?? budget.IncomeFixedAt, confirmed,
                 sources.Where(s => s.IsBenefit).Sum(s => s.Amount), sources),
             new BudgetTotals(allocated, 100m - allocated, items.Sum(i => i.Limit), covered, realized.Values.Sum() - covered),
             items);
