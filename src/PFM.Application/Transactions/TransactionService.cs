@@ -219,7 +219,11 @@ public sealed class TransactionService(
         return transaction;
     }
 
-    /// <summary>Estorna um confirmado e devolve o estorno (lançamento novo, ligado ao original).</summary>
+    /// <summary>
+    /// Estorna um confirmado e devolve o estorno (lançamento novo, ligado ao original). O estorno de um pagamento de
+    /// fatura volta a ocupar o limite: o cartão é alterado na mesma gravação, como em toda operação dele, e a disputa
+    /// com uma compra, um pagamento ou um estorno de compra dá 409 (<see cref="CreditCard.RegisterOperation"/>).
+    /// </summary>
     public async Task<TransactionResponse> ReverseAsync(Guid id, ReverseTransactionRequest request, CancellationToken cancellationToken = default)
     {
         await reverseValidator.ValidateAndThrowAsync(request, cancellationToken);
@@ -227,6 +231,13 @@ public sealed class TransactionService(
         var transaction = await FindAsync(id, cancellationToken);
         var (today, now) = Clock();
         var reversal = transaction.Reverse(request.Date ?? today, request.Description, today, now);
+
+        if (transaction.CardInvoiceId is Guid invoiceId)
+        {
+            var card = await db.CreditCards.SingleAsync(
+                c => db.CardInvoices.Any(i => i.Id == invoiceId && i.CardId == c.Id), cancellationToken);
+            card.RegisterOperation();
+        }
 
         db.Transactions.Add(reversal);
         await db.SaveChangesAsync(cancellationToken);

@@ -8,7 +8,7 @@ namespace PFM.Domain.CreditCards;
 /// guardados. Nunca é apagado: é arquivado e pode ser reativado.
 /// <para>
 /// O limite utilizado não é armazenado: é a soma do que ainda se deve no cartão (<see cref="CardStatement"/>).
-/// Toda operação que depende dele (compra, estorno, pagamento) chama <see cref="RegisterOperation"/>, que altera o
+/// Toda operação que depende dele (compra, estorno de compra, pagamento e estorno de pagamento) chama <see cref="RegisterOperation"/>, que altera o
 /// cartão: com o <c>rowversion</c> do banco, duas operações simultâneas no mesmo cartão não passam as duas.
 /// </para>
 /// </summary>
@@ -31,7 +31,7 @@ public sealed class CreditCard : Entity, IUserOwned
 
     public int DueDay { get; private set; }
 
-    /// <summary>Quantas compras, estornos e pagamentos o cartão já teve (só para a concorrência, ver a classe).</summary>
+    /// <summary>Quantas operações de compra e pagamento (e estornos delas) o cartão já teve (só para a concorrência, ver a classe).</summary>
     public int OperationCount { get; private set; }
 
     public DateTimeOffset? ArchivedAt { get; private set; }

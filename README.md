@@ -243,7 +243,7 @@ Cartões, compras à vista e parceladas, limite, faturas e pagamentos. Todas as 
 - **Mudar os dias** vale a partir do próximo ciclo: a fatura atual e as anteriores não mudam, e as futuras que já têm parcelas são reagendadas.
 - **Cartão arquivado** não recebe compras, mas aceita pagamento e estorno. O nome é único entre os ativos (`409`).
 - **Nada calculado é gravado:** limite utilizado, valores e situação da fatura vêm da soma de parcelas, estornos e pagamentos a cada consulta.
-- **Concorrência:** compra, estorno e pagamento atualizam a versão do cartão (`rowversion`) antes de gravar. De duas operações ao mesmo tempo no mesmo cartão, a segunda dá `409` e não grava nada, então o limite não é ultrapassado nem a fatura paga duas vezes. Cada operação é um único `SaveChanges`: ou tudo, ou nada.
+- **Concorrência:** compra, estorno de compra, pagamento e estorno de pagamento atualizam a versão do cartão (`rowversion`) na mesma gravação. De duas operações ao mesmo tempo no mesmo cartão, a segunda dá `409` e não grava nada, então uma compra nunca usa um limite que outra operação acabou de ocupar, nem a fatura é paga duas vezes. Estornar um pagamento não depende do limite: se ele já foi usado, o disponível fica negativo e só bloqueia compras novas. Cada operação é um único `SaveChanges`: ou tudo, ou nada.
 - **No banco:** tabelas `CreditCards`, `CardInvoices`, `CardPurchases`, `CardInstallments` e `CardRefunds`, e a coluna `Transactions.CardInvoiceId`. FKs compostas garantem o mesmo dono e o mesmo cartão; índice único garante uma fatura por ciclo; o `SaveChanges` recusa compra cujas parcelas não somam o total e alteração de valores já gravados.
 
 ## Requisitos pendentes (obrigatórios)

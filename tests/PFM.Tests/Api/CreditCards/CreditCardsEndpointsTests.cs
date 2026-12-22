@@ -613,10 +613,10 @@ public sealed class CreditCardsEndpointsTests(SqlServerFixture database) : IAsyn
     }
 
     /// <summary>As duas requisições leem o banco antes de qualquer uma gravar: uma dá 201 e a outra, 409.</summary>
-    private async Task AssertOneWinsAsync(Func<Task<HttpResponseMessage>> call)
+    private async Task AssertOneWinsAsync(Func<Task<HttpResponseMessage>> call, Func<Task<HttpResponseMessage>>? other = null)
     {
         _saves.HoldNext(2);
-        var responses = await Task.WhenAll(call(), call());
+        var responses = await Task.WhenAll(call(), (other ?? call)());
         Assert.Equal([HttpStatusCode.Created, HttpStatusCode.Conflict], responses.Select(r => r.StatusCode).Order());
         foreach (var response in responses)
         {
@@ -624,7 +624,134 @@ public sealed class CreditCardsEndpointsTests(SqlServerFixture database) : IAsyn
         }
     }
 
+    /// <summary>
+    /// Estorno de pagamento e compra, no caso da revisão: limite 100, compra de 100, pagamento de 40. A operação que
+    /// perde leu o banco antes de a outra gravar por inteiro; nas duas ordens ela dá 409 e não grava nada.
+    /// </summary>
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task EstornoDePagamento_ECompraNova_QuemGravaDepoisRecebe409(bool reversalLoses)
+    {
+        var (card, _, payment) = await PaidCardAsync();
+        Task<HttpResponseMessage> Reverse() => PostAsync($"/api/v1/transactions/{payment}/reverse", new { });
+        Task<HttpResponseMessage> Buy() => PostAsync($"{Route}/{card}/purchases", Purchase(40m));
+
+        await AssertLoserGets409Async(reversalLoses ? Reverse : Buy, reversalLoses ? Buy : Reverse);
+
+        Assert.Equal((100m, 0m), await LimitAsync(card)); // sem a trava do cartão, seriam 140 de 100
+        Assert.Equal(reversalLoses ? (-40m, 140m) : (0m, 100m), (await BalanceAsync(), await ExpensesAsync(2026, 12)));
+        await AssertReversedAsync(payment, !reversalLoses);
+
+        // Repetida depois, em sequência, cada uma segue a própria regra: a compra não cabe mais no limite; o estorno
+        // de pagamento não depende de limite (o disponível fica negativo e só bloqueia compras novas).
+        if (reversalLoses)
+        {
+            await AssertStatusAsync(await Reverse(), HttpStatusCode.Created);
+            Assert.Equal((140m, -40m), await LimitAsync(card));
+            await AssertStatusAsync(await PostAsync($"{Route}/{card}/purchases", Purchase(0.01m)), HttpStatusCode.UnprocessableEntity);
+        }
+        else
+        {
+            await AssertDetailAsync(await Buy(), HttpStatusCode.UnprocessableEntity, CreditCard.LimitExceededMessage);
+        }
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task EstornoDePagamento_EOutroPagamentoDaMesmaFatura_QuemGravaDepoisRecebe409(bool reversalLoses)
+    {
+        var (card, invoice, payment) = await PaidCardAsync();
+        Task<HttpResponseMessage> Reverse() => PostAsync($"/api/v1/transactions/{payment}/reverse", new { });
+        Task<HttpResponseMessage> Pay() => PayRawAsync(card, invoice, 60m);
+
+        await AssertLoserGets409Async(reversalLoses ? Reverse : Pay, reversalLoses ? Pay : Reverse);
+
+        var detail = await InvoiceAsync(card, invoice);
+        Assert.Equal(reversalLoses ? (100m, 0m, 2) : (0m, 100m, 2), (detail.Invoice.PaidAmount, detail.Invoice.RemainingAmount, detail.Payments.Count));
+        Assert.Equal(-detail.Invoice.PaidAmount, await BalanceAsync());
+        Assert.All(detail.Payments, p => Assert.Equal((Guid?)invoice, p.CardInvoiceId));
+        await AssertReversedAsync(payment, !reversalLoses);
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task EstornoDePagamento_EEstornoDeCompra_QuemGravaDepoisRecebe409(bool reversalLoses)
+    {
+        var (card, _, payment) = await PaidCardAsync();
+        var purchase = (await GetAsync<PagedResponse<CardPurchaseResponse>>($"{Route}/{card}/purchases?from=2026-12-01&to=2026-12-31")).Items.Single().Id;
+        Task<HttpResponseMessage> Reverse() => PostAsync($"/api/v1/transactions/{payment}/reverse", new { });
+        Task<HttpResponseMessage> Refund() => PostAsync($"{Route}/{card}/purchases/{purchase}/refunds", new { });
+
+        await AssertLoserGets409Async(reversalLoses ? Reverse : Refund, reversalLoses ? Refund : Reverse);
+
+        Assert.Equal(reversalLoses ? (-40m, -40m, 0m) : (100m, 0m, 100m),
+            ((await LimitAsync(card)).Used, await BalanceAsync(), await ExpensesAsync(2026, 12)));
+        await AssertReversedAsync(payment, !reversalLoses);
+    }
+
+    /// <summary>As duas gravações disparadas juntas, sem ordem definida: sempre uma 201 e uma 409.</summary>
+    [Theory]
+    [InlineData("compra")]
+    [InlineData("pagamento")]
+    [InlineData("mesmo estorno")]
+    public async Task EstornoDePagamento_ComOutraOperacaoAoMesmoTempo_SoUmaEntra(string other)
+    {
+        var (card, invoice, payment) = await PaidCardAsync();
+        Task<HttpResponseMessage> Reverse() => PostAsync($"/api/v1/transactions/{payment}/reverse", new { });
+
+        await AssertOneWinsAsync(Reverse, other switch
+        {
+            "compra" => () => PostAsync($"{Route}/{card}/purchases", Purchase(40m)),
+            "pagamento" => () => PayRawAsync(card, invoice, 60m),
+            _ => Reverse,
+        });
+
+        Assert.InRange((await LimitAsync(card)).Used, 0m, 100m);
+    }
+
+    /// <summary>Cartão de limite 100, com compra de 100 e pagamento de 40.</summary>
+    private async Task<(Guid Card, Guid Invoice, Guid Payment)> PaidCardAsync()
+    {
+        var card = (await CardAsync(limit: 100m)).Id;
+        await BuyAsync(card, 100m);
+        var invoice = (await InvoicesAsync(card)).Single().Id!.Value;
+        return (card, invoice, (await PayAsync(card, invoice, 40m)).Id);
+    }
+
+    private async Task AssertReversedAsync(Guid payment, bool expected) =>
+        Assert.Equal(expected, (await GetAsync<TransactionResponse>($"/api/v1/transactions/{payment}")).ReversedAt is not null);
+
+    /// <summary><paramref name="loser"/> lê o banco e para antes de gravar; <paramref name="winner"/> roda inteira; só então a primeira grava.</summary>
+    private async Task AssertLoserGets409Async(Func<Task<HttpResponseMessage>> loser, Func<Task<HttpResponseMessage>> winner)
+    {
+        var (arrived, release) = _saves.PauseNext();
+        var pending = loser();
+        await arrived.WaitAsync(TimeSpan.FromSeconds(30));
+        await AssertStatusAsync(await winner(), HttpStatusCode.Created);
+        release.SetResult();
+        await AssertStatusAsync(await pending, HttpStatusCode.Conflict);
+    }
+
     // ---------- Atomicidade ----------
+
+    [Theory]
+    [InlineData("INSERT INTO [Transactions]")]
+    [InlineData("UPDATE [CreditCards]")]
+    public async Task FalhaNoMeioDoEstornoDePagamento_NaoGravaNada(string command)
+    {
+        var (card, invoice, payment) = await PaidCardAsync();
+        _failure.On(command);
+
+        await AssertStatusAsync(await PostAsync($"/api/v1/transactions/{payment}/reverse", new { }), HttpStatusCode.InternalServerError);
+
+        Assert.True(_failure.Fired);
+        Assert.Equal((-40m, 60m), (await BalanceAsync(), (await LimitAsync(card)).Used));
+        Assert.Equal(payment, (await InvoiceAsync(card, invoice)).Payments.Single().Id);
+        await AssertReversedAsync(payment, false);
+    }
 
     [Theory]
     [InlineData("INSERT INTO [CardInstallments]")]
@@ -843,6 +970,7 @@ public sealed class CreditCardsEndpointsTests(SqlServerFixture database) : IAsyn
     /// <summary>Segura as próximas N gravações até todas chegarem ao SaveChanges, já com as leituras feitas.</summary>
     private sealed class SaveInterceptor : SaveChangesInterceptor
     {
+        private (TaskCompletionSource Arrived, TaskCompletionSource Release)? _pause;
         private TaskCompletionSource? _allArrived;
         private int _missing;
 
@@ -852,9 +980,25 @@ public sealed class CreditCardsEndpointsTests(SqlServerFixture database) : IAsyn
             _allArrived = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         }
 
+        /// <summary>Segura só a próxima gravação, até o teste liberar; as seguintes passam direto.</summary>
+        public (Task Arrived, TaskCompletionSource Release) PauseNext()
+        {
+            var pause = (Arrived: new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously),
+                Release: new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously));
+            _pause = pause;
+            return (pause.Arrived.Task, pause.Release);
+        }
+
         public override async ValueTask<InterceptionResult<int>> SavingChangesAsync(
             DbContextEventData eventData, InterceptionResult<int> result, CancellationToken cancellationToken = default)
         {
+            if (_pause is { } pause)
+            {
+                _pause = null;
+                pause.Arrived.SetResult();
+                await pause.Release.Task.WaitAsync(TimeSpan.FromSeconds(30), cancellationToken);
+            }
+
             if (_allArrived is { } arrived)
             {
                 if (Interlocked.Decrement(ref _missing) == 0)
