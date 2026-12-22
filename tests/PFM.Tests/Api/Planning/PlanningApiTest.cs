@@ -56,6 +56,7 @@ public abstract class PlanningApiTest(SqlServerFixture database) : IAsyncLifetim
             services.AddScoped(p => ActivatorUtilities.CreateInstance<CreditCardService>(p, clock));
             services.AddScoped(p => ActivatorUtilities.CreateInstance<CardPurchaseService>(p, clock));
             services.AddScoped(p => ActivatorUtilities.CreateInstance<CardInvoiceService>(p, clock));
+            services.AddScoped(p => ActivatorUtilities.CreateInstance<NetWorthService>(p, clock));
             services.ConfigureDbContext<AppDbContext>(options => options.AddInterceptors(_saves));
         });
         Alice = await LoggedInSessionAsync();
@@ -117,6 +118,9 @@ public abstract class PlanningApiTest(SqlServerFixture database) : IAsyncLifetim
         Alice.Client.PostAsJsonAsync(url, body ?? new { });
 
     protected async Task<T> GetAsync<T>(string url) => await ReadAsync<T>(await Alice.Client.GetAsync(url), HttpStatusCode.OK);
+
+    /// <summary>As próximas <paramref name="count"/> gravações esperam umas pelas outras, já com as leituras feitas.</summary>
+    protected void HoldNextSaves(int count) => _saves.HoldNext(count);
 
     /// <summary>As duas requisições leem o banco antes de qualquer uma gravar: uma passa e a outra dá 409.</summary>
     protected async Task AssertOneWinsAsync(Func<Task<HttpResponseMessage>> first, Func<Task<HttpResponseMessage>> second)
