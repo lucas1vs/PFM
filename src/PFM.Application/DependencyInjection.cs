@@ -18,6 +18,7 @@ public static class DependencyInjection
         services.AddScoped<CategoryService>();
         services.AddScoped<TransactionService>();
         services.AddScoped<MonthlySummaryService>();
+        services.AddScoped<ExpenseReportService>();
         services.AddScoped<RecurrenceService>();
         services.AddScoped<CreditCardService>();
         services.AddScoped<CardPurchaseService>();

@@ -175,7 +175,24 @@ Receitas, despesas, transferências e ajustes de saldo do usuário logado. Todas
 - **Estorno** conta no mês da própria data, com efeito inverso; o original continua no mês dele. Por isso, um estorno de outro mês pode deixar uma categoria ou um total do mês negativo.
 - **Cartão:** a compra entra inteira em despesas, no mês e na categoria dela, mesmo parcelada; o estorno abate no mês do estorno. Pagar a fatura não muda o resumo.
 - **Categorias** em árvore (`categories.income` e `categories.expenses`), com o nome atual: `realizedDirectAmount`/`pendingDirectAmount` são o que foi lançado nela, e `realizedTotalAmount`/`pendingTotalAmount` somam as subcategorias. Os totais gerais vêm só dos valores diretos, uma vez cada. Aparecem as categorias ativas (mesmo zeradas) e as arquivadas com movimento no mês; uma principal arquivada sem movimento aparece só como nó da subcategoria que precisa ser mostrada (`isArchived` indica).
+- As somas ficam num lugar só (`CategoryMovements`), usado também pelos relatórios de despesas: os dois sempre batem.
 - Calculado a cada consulta: quatro consultas sem rastreamento (somas agrupadas no SQL Server de lançamentos, compras no cartão e estornos de compra, e categorias visíveis), sem tabela de resumo e sem saldo armazenado.
+
+## Relatórios de despesas
+
+Dados prontos para os gráficos do front (pizza, rosca, barras e linhas), só leitura. Contam as **despesas realizadas** com as mesmas regras do resumo mensal: cada mês é igual ao `realized.expenses` dele. Períodos em meses (`AAAA-MM`, inclusive), até o mês atual e com no máximo 60 meses.
+
+| Rota | Resposta |
+|---|---|
+| `GET /api/v1/reports/expenses?months=6` ou `?from=2026-01&to=2026-04` | `200`: total, evolução mensal, indicadores e categorias (total, participação e série mensal). `categoryId` restringe a uma categoria (a principal inclui as subcategorias); de outro usuário: `404`; de receita: `422` |
+| `GET /api/v1/reports/expenses/comparison?from=&to=&baseFrom=&baseTo=` | `200`: o período contra a base, no total e por categoria, com o maior aumento e a maior redução. Sem `from` e `to`: o mês atual. Sem `baseFrom` e `baseTo`: o período anterior com a mesma quantidade de meses |
+
+- **Mês sem movimento** aparece com zero. O **mês atual** vem com `isPartial: true`, porque ainda não terminou.
+- **Variação:** em reais e em percentual (`percent: null` quando o valor de partida é zero ou negativo). Percentuais e médias com 2 casas.
+- **Participação** (`share`): sobre a soma das categorias principais com gasto positivo; `null` na que só teve estorno ou nada.
+- **Indicadores** só com os meses terminados, inclusive os zerados: média, maior e menor mês, e tendência (média da primeira metade dos meses contra a da segunda; com quantidade ímpar, o do meio fica de fora).
+- **Durações diferentes** (`sameDuration: false`, por quantidade de meses ou porque só um dos períodos tem o mês atual): compare por `monthlyAverageChange`.
+- Quatro consultas agrupadas no banco por relatório (sete na comparação), qualquer que seja a quantidade de meses ou categorias.
 
 ## Recorrências
 
