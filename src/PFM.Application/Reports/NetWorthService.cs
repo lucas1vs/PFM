@@ -24,7 +24,7 @@ public sealed class NetWorthService(
     public async Task<NetWorthResponse> GetAsync(CancellationToken cancellationToken = default)
     {
         var today = BrasiliaTime.Today(timeProvider);
-        return NetWorthResponse.From(today, (await NetWorthSheets.LoadAsync(db, today, cancellationToken)).Sheet);
+        return NetWorthResponse.From(today, (await LoadSheetAsync(today, cancellationToken)).Sheet);
     }
 
     /// <summary>Os registros do período, do mais antigo para o mais novo. Mês sem registro não aparece.</summary>
@@ -99,16 +99,19 @@ public sealed class NetWorthService(
         return NetWorthSnapshotResponse.From(snapshot, [.. corrections, correction]);
     }
 
-    /// <summary>
-    /// Totais do fim do mês, lidos como um instante só: uma movimentação simultânea entra inteira ou não entra. Sem isso, um
-    /// pagamento no meio das consultas gravaria no histórico o dinheiro de antes com a dívida de depois.
-    /// </summary>
+    /// <summary>Totais do fim do mês; nulo se não há dado nenhum até lá.</summary>
     private async Task<NetWorthTotals?> TotalsAsync(DateOnly month, CancellationToken cancellationToken)
     {
-        var (sheet, hasData) = await db.ReadConsistentlyAsync(
-            token => NetWorthSheets.LoadAsync(db, ReportMonths.LastDay(month), token), cancellationToken);
+        var (sheet, hasData) = await LoadSheetAsync(ReportMonths.LastDay(month), cancellationToken);
         return hasData ? sheet.Totals : null;
     }
+
+    /// <summary>
+    /// Ativos e passivos numa data, lidos como um instante só: uma movimentação simultânea entra inteira ou não entra. Sem
+    /// isso, um pagamento no meio das consultas juntaria o dinheiro de antes com a dívida de depois.
+    /// </summary>
+    private Task<(NetWorthSheet Sheet, bool HasData)> LoadSheetAsync(DateOnly date, CancellationToken cancellationToken) =>
+        db.ReadConsistentlyAsync(token => NetWorthSheets.LoadAsync(db, date, token), cancellationToken);
 
     private async Task<NetWorthSnapshotResponse?> FindAsync(DateOnly month, CancellationToken cancellationToken) =>
         (await ListAsync(month, month, cancellationToken)).SingleOrDefault();

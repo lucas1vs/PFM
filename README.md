@@ -394,7 +394,7 @@ Quanto o usuário tem, quanto deve e a evolução mês a mês. Prefixo: `/api/v1
 - **Mês passado registrado depois** usa as datas: lançamentos, compras e estornos pela data deles; cancelamento e mudança de valor de parcela, pelo dia em que foram feitos. O parcelamento conta desde o cadastro ou o primeiro vencimento, o que vier antes.
 - **Lançamento retroativo não altera o registro.** A correção é explícita e numerada: `values` passa a ser o recalculado, `original` nunca muda, e `corrections` guarda todas, com data e motivo.
 - **Concorrência:** de dois registros simultâneos do mesmo mês, um é gravado e os dois respondem com ele. De duas correções simultâneas, a segunda dá `409`.
-- **Leitura consistente:** o registro e a correção leem todos os grupos numa transação `Serializable`, só de leitura e curta. Um pagamento gravado no meio entra inteiro ou não entra; quem grava nos mesmos dados espera a leitura terminar, e num deadlock a leitura recomeça (até 3 tentativas). A consulta da situação de hoje não grava nada e fica fora disso, para não segurar lançamentos.
+- **Leitura consistente:** a situação de hoje, o registro e a correção leem todos os grupos numa transação `Serializable`, só de leitura e curta. Um pagamento gravado no meio entra inteiro ou não entra; quem grava nos mesmos dados espera a leitura terminar, e num deadlock a leitura recomeça (até 3 tentativas).
 - **No banco:** tabelas `NetWorthSnapshots` (uma linha por usuário e mês) e `NetWorthCorrections`. Checks garantem que os totais são a soma dos grupos, e o `SaveChanges` recusa alterar ou apagar o histórico. Desfazer a migration com algum registro para com erro, sem mudar nada.
 
 ## Requisitos pendentes (obrigatórios)

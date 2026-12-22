@@ -365,12 +365,34 @@ public sealed class NetWorthEndpointsTests(SqlServerFixture database) : Planning
     }
 
     [Fact]
-    public async Task Consultar_NuncaCriaRegistro()
+    public async Task Consultar_NaoCriaRegistro_NemMudaMovimentacoesOuSaldos()
     {
         await AdjustAsync(1_000m, date: D(2026, 5, 10));
-        await NetWorthAsync();
-        Assert.Empty(await HistoryAsync("2026-05", "2026-06"));
-        Assert.Empty(await HistoryAsync("2026-05", "2026-06"));
+        await EntryAsync("Expense", 50m, Today, pending: true);
+        await DepositAsync(await BoxAsync("Reserva", 0m), 100m);
+        var card = await CardAsync();
+        await BuyAsync(card, 300m);
+        await PayInvoiceAsync(card, 100m);
+        await PlanAsync(200m, 2, Today);
+        string[] routes =
+            [$"{Transactions}?from=2026-01-01&to=2026-12-31", "/api/v1/financial-sources", Boxes, Cards, $"{Cards}/{card}/invoices", Plans];
+        var before = await ContentsAsync();
+
+        await AssertStatusAsync(await Alice.Client.GetAsync(Route), HttpStatusCode.OK);
+
+        Assert.Equal(before, await ContentsAsync());
+        Assert.Empty(await HistoryAsync("2026-01", "2026-12"));
+
+        async Task<List<string>> ContentsAsync()
+        {
+            var contents = new List<string>();
+            foreach (var route in routes)
+            {
+                contents.Add(await Alice.Client.GetStringAsync(route));
+            }
+
+            return contents;
+        }
     }
 
     [Fact]
@@ -539,6 +561,30 @@ public sealed class NetWorthEndpointsTests(SqlServerFixture database) : Planning
         Assert.Equal(1m, snapshot.Original.NetWorth);
     }
 
+    [Theory]
+    [InlineData("fatura", 1)]
+    [InlineData("fatura", 2)]
+    [InlineData("fatura", 3)]
+    [InlineData("caixinha", 1)]
+    [InlineData("caixinha", 2)]
+    [InlineData("parcela", 1)]
+    [InlineData("parcela", 2)]
+    [InlineData("parcela", 3)]
+    public async Task Consultar_ComGravacaoNoMeio_NuncaMisturaDoisMomentos(string movement, int afterQuery)
+    {
+        var (write, before, after) = await ConcurrentScenarioAsync(movement);
+
+        var query = await RunWithWriteInTheMiddleAsync(() => Alice.Client.GetAsync(Route), write, afterQuery);
+
+        var current = Values(await ReadAsync<NetWorthResponse>(query, HttpStatusCode.OK));
+        Assert.Contains(Parts(current), new[] { before, after });
+        Assert.Equal(before.Money + before.Boxes - before.Cards - before.Plans, current.NetWorth); // nenhuma das três muda o patrimônio
+
+        // A gravação que esperou não se perdeu, e a consulta não registrou nada.
+        Assert.Equal(after, Parts(await CurrentValuesAsync()));
+        Assert.Empty(await HistoryAsync("2026-01", "2026-12"));
+    }
+
     /// <summary>Tudo em maio: banco com 5.000, compra de 1.000, caixinha vazia e parcelas de 100; e a gravação que vai concorrer.</summary>
     private async Task<(Func<Task<HttpResponseMessage>> Write, SheetParts Before, SheetParts After)> ConcurrentScenarioAsync(string movement)
     {
@@ -583,9 +629,11 @@ public sealed class NetWorthEndpointsTests(SqlServerFixture database) : Planning
     private static SheetParts Parts(NetWorthValues v) => new(v.GeneralMoney, v.SavingsBoxes, v.CreditCards, v.InstallmentPlans);
 
     /// <summary>A situação de hoje, na forma de um registro. Nestes cenários nada é de junho, então é igual à do fim de maio.</summary>
-    private async Task<NetWorthValues> CurrentValuesAsync()
+    private async Task<NetWorthValues> CurrentValuesAsync() => Values(await NetWorthAsync());
+
+    private static NetWorthValues Values(NetWorthResponse response)
     {
-        var (_, netWorth, a, l) = await NetWorthAsync();
+        var (_, netWorth, a, l) = response;
         return new NetWorthValues(a.GeneralMoney.Total, a.Benefits.Total, a.SavingsBoxes.Total, a.CardCredits.Total, a.Total,
             l.CreditCards.Total, l.InstallmentPlans.Total, l.OtherObligations.Total, l.Total, netWorth);
     }
