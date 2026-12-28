@@ -50,8 +50,9 @@ tests/
   | edição simultânea de um registro com versão (`rowversion`: lançamentos, recorrências, cartões, parcelamentos, orçamentos, caixinhas e patrimônio registrado), duas operações ao mesmo tempo no mesmo cartão (inclusive a criação da mesma fatura, índice `IX_CardInvoices_CardId_CycleMonth`), segundo estorno do mesmo lançamento (índice `IX_Transactions_ReversalOfId`) ou geração simultânea da mesma ocorrência (índices `IX_RecurrenceOccurrences_RecurrenceId_ScheduledDate` e `IX_RecurrenceOccurrences_TransactionId`) ou o mesmo mês de orçamento criado ou fechado duas vezes (índices `IX_Budgets_UserId_Month`, `IX_BudgetItems_BudgetId_CategoryId` e `IX_BudgetClosures_BudgetId`) ou a mesma caixinha encerrada duas vezes (índice `IX_SavingsBoxClosures_SavingsBoxId`) ou duas correções simultâneas do mesmo patrimônio registrado (índice `IX_NetWorthCorrections_SnapshotId_Number`) | `409` |
   | regra de negócio (ex.: arquivar o que já está arquivado) | `422` com a mensagem da regra |
   | qualquer outro erro | `500` genérico com `traceId` |
-- Índice único de outras tabelas (ex.: e-mail em `AspNetUsers` num cadastro simultâneo) continua `500`: o `/register` nunca revela que um e-mail existe. A lista dos índices que viram `409` é conferida por teste contra o modelo do EF Core.
+- Índice único de outras tabelas continua `500`. A exceção é o cadastro simultâneo com o mesmo e-mail (índice de `AspNetUsers`): responde o `202` neutro de sempre, porque o `/register` nunca revela que um e-mail existe. A lista dos índices que viram `409` é conferida por teste contra o modelo do EF Core.
 - `DbUpdateConcurrencyException`: em entidade sem versão (fontes e categorias, onde o único token é o `UserId`) a falha só acontece com dono forjado e vira `404`; em entidade com `rowversion` (lançamentos, recorrências, cartões, parcelamentos, orçamentos, caixinhas e patrimônio registrado) é edição simultânea de verdade e vira `409` ("recarregue e tente de novo").
+- **Headers de segurança** em toda resposta de `/api`: `Cache-Control: no-store` (são dados financeiros), `X-Content-Type-Options: nosniff`, `Content-Security-Policy: default-src 'none'; frame-ancestors 'none'` e `Referrer-Policy: no-referrer`. O header `Server` não é enviado.
 - Enums trafegam como texto, no JSON (`"BankAccount"`, `"Expense"`) e na query string ou rota (`?kind=Expense`), sem diferenciar maiúsculas; número (`?kind=2`) ou valor inexistente dá `400` com `"Valor inválido."` no campo.
 - Nenhum projeto (Domain, Application, Infrastructure, API) usa operações em lote (`ExecuteUpdate`/`ExecuteDelete`), SQL cru (`FromSql`/`ExecuteSql`/`SqlQuery`) nem `IgnoreQueryFilters()` fora das exceções abaixo: isso contornaria o isolamento por usuário, a proteção de dono e as validações do `SaveChanges`. Um teste de arquitetura lê o IL dos quatro projetos e falha se aparecer uma chamada nova, ou se uma exceção listada deixar de existir. **Exceções ao isolamento** (cada uma com testes próprios):
   - `AppUserManager.AccessFailedAsync` → `ExecuteUpdateAsync`: contagem atômica de tentativas erradas de login (`AspNetUsers` não tem filtro por usuário).
@@ -74,6 +75,9 @@ Cookie de sessão com ASP.NET Core Identity, pensado para o front web no mesmo d
 | `POST /api/v1/auth/login` | anônimo + CSRF | senha certa: `202` e código por e-mail (ou `204` em dispositivo confiável); e-mail não confirmado com senha certa: `403`; falha: `401 "E-mail ou senha inválidos."` |
 | `POST /api/v1/auth/login/verify` | anônimo + CSRF | `{ code, rememberDevice }` → `204` e cookie `__Host-pfm`; falha: `401` |
 | `POST /api/v1/auth/login/resend` | anônimo + CSRF | `202`; sem login pendente: `401` |
+| `POST /api/v1/auth/password/forgot` | anônimo + CSRF | `{ email }` → `202`, sempre a mesma resposta; envia o token de recuperação se houver conta confirmada |
+| `POST /api/v1/auth/password/reset` | anônimo + CSRF | `{ email, token, newPassword }` → `204` (não faz login); token inválido, vencido, já usado ou e-mail inexistente: `400 "Token inválido ou expirado."`; conta alterada ao mesmo tempo: `409` |
+| `POST /api/v1/auth/password/change` | logado + CSRF | `{ currentPassword, newPassword }` → `204` e cookie renovado; senha atual errada: `400`; conta alterada ao mesmo tempo: `409` |
 | `POST /api/v1/auth/logout` | logado + CSRF | `204`; se não conseguir revogar as outras sessões: `500` (a atual é encerrada mesmo assim) |
 | `GET /api/v1/auth/me` | logado | `200 { id, email, name }` |
 
@@ -84,15 +88,56 @@ Cookie de sessão com ASP.NET Core Identity, pensado para o front web no mesmo d
   - `__Host-pfm-2fa`: login pendente (senha certa, esperando o código), 5 minutos;
   - `__Host-pfm-device`: "confiar neste dispositivo" (`rememberDevice: true`), 30 dias sem pedir código.
 - **CSRF:** todo `POST/PUT/PATCH/DELETE` exige o header `X-CSRF-TOKEN`. O token é ligado ao usuário, então o front deve chamar `GET /csrf` **ao abrir, depois do login (verify) e depois do logout**. Sem token válido → `400`.
-- **Senha:** 8 a 128 caracteres, com maiúscula, minúscula, número e caractere especial.
+- **Senha:** 8 a 128 caracteres, com maiúscula, minúscula, número e caractere especial, e fora das listas de senhas vazadas (abaixo). A regra é a mesma no cadastro, na recuperação e na troca.
 - **Logout revoga todas as sessões:** troca o `SecurityStamp` do usuário, e os cookies são conferidos com o banco a cada requisição (`Authentication:SecurityStampValidationIntervalSeconds`, padrão `0`). Outras abas, outros dispositivos, cookies copiados e dispositivos confiáveis deixam de valer. Se a troca falhar, a sessão atual é encerrada mesmo assim e a resposta é `500` ("Não foi possível encerrar as outras sessões."), nunca um `204` enganoso.
 - **Bloqueio:** 5 tentativas erradas (senha ou código) bloqueiam a conta por 15 minutos (a resposta continua genérica). A contagem é um único `UPDATE` atômico no banco (`AppUserManager`): tentativas em paralelo não se perdem.
-- **Limite de requisições por IP** (seção `RateLimiting` do `appsettings.json`): login 5/minuto, cadastro 3/10 minutos, conferência de código 5/minuto, reenvio de código 3/10 minutos → `429`.
-- **Limite de reenvio por usuário** (`Authentication:CodeResend`, em memória): no mínimo 60 s entre envios e no máximo 5 por hora, separado para o código de confirmação, o de login e o aviso de cadastro repetido (o `/register` com e-mail já existente também passa por ele). Acima do limite a resposta é a mesma (`202`) e nenhum e-mail sai; o código anterior continua valendo.
-- **Tempo mínimo de resposta** (`Authentication:ResendConfirmationMinimumMilliseconds` e `Authentication:RegisterMinimumMilliseconds`, padrão 3000 cada): `confirm-email/resend` e `register` demoram o mesmo com ou sem envio de e-mail (e-mail novo, inexistente, pendente, confirmado ou limitado), para o tempo de resposta não revelar contas.
+- **Limite de requisições por IP** (seção `RateLimiting` do `appsettings.json`): login 5/minuto, cadastro 3/10 minutos, conferência de código 5/minuto, reenvio de código 3/10 minutos → `429`. O pedido de recuperação usa o limite do reenvio; a recuperação e a troca de senha, o da conferência de código.
+- **Limite de reenvio por usuário** (`Authentication:CodeResend`, em memória): no mínimo 60 s entre envios e no máximo 5 por hora, separado para o código de confirmação, o de login, a recuperação de senha e o aviso de cadastro repetido (o `/register` com e-mail já existente também passa por ele). Acima do limite a resposta é a mesma (`202`) e nenhum e-mail sai; o código anterior continua valendo.
+- **Tempo mínimo de resposta** (`Authentication:ResendConfirmationMinimumMilliseconds`, `RegisterMinimumMilliseconds` e `ForgotPasswordMinimumMilliseconds`, padrão 1000 cada): `confirm-email/resend`, `register` e `password/forgot` demoram o mesmo com ou sem envio de e-mail, para o tempo de resposta não revelar contas. O SMTP não entra nessa conta: a requisição só grava a mensagem na Outbox.
 - **Respostas genéricas:** o cliente nunca descobre se um e-mail existe. Cadastro com e-mail já confirmado responde igual e avisa o dono por e-mail. O motivo real vai para o log, que nunca registra senha, código nem e-mail (só o Id do usuário ou um hash do e-mail).
 - **Hash do e-mail nos logs:** HMAC-SHA256 com a chave secreta `Logging:EmailHashKey` (mínimo 32 caracteres; User Secrets em desenvolvimento, variável `Logging__EmailHashKey` em produção). Sem a chave a API não sobe; e quem não tem a chave não consegue reverter o hash testando e-mails conhecidos.
-- **E-mail:** SMTP com MailKit (seção `Email`), validado na inicialização: `From` e `Smtp:Host` obrigatórios, porta 1–65535, `Smtp:TimeoutSeconds` (padrão 15) e `Security: None` (sem TLS) só em Development. Em desenvolvimento vai para o Mailpit; em produção, usuário e senha do SMTP ficam em User Secrets ou variáveis de ambiente.
+- **E-mail:** SMTP com MailKit (seção `Email`), validado na inicialização: `From` (endereço válido) e `Smtp:Host` obrigatórios, porta 1–65535, `Smtp:TimeoutSeconds` (padrão 15) e, fora de Development, `Security` só `StartTls` ou `SslOnConnect` (as que aceitam seguir sem TLS são recusadas). Em desenvolvimento vai para o Mailpit. O envio é feito em segundo plano (ver "Outbox de e-mails").
+
+### Recuperação e troca de senha
+
+**Recuperação** (esqueci a senha):
+
+1. `password/forgot` responde sempre igual. Só uma conta com e-mail **confirmado** recebe o e-mail; a pendente usa o reenvio da confirmação.
+2. O e-mail traz um token longo do Identity, protegido pelo Data Protection, que vale por 30 minutos a partir do envio. Ainda não há front, então ele vem para copiar e colar; o link entra junto com o front.
+3. `password/reset` grava a senha nova, confere a política e as senhas vazadas, e zera o bloqueio por tentativas. O token é ligado ao `SecurityStamp`, que muda junto com a senha: por isso só funciona **uma vez**, e qualquer outro token pendente da conta também cai. Duas requisições ao mesmo tempo com o mesmo token: só uma troca a senha.
+
+**Troca** (logado): exige a senha atual. Errar a senha atual conta para o bloqueio, como no login, e a senha nova precisa ser diferente.
+
+**Sessões depois de trocar a senha:**
+
+| | Recuperação | Troca logado |
+|---|---|---|
+| Sessão que fez o pedido | não existe: é preciso fazer login | **continua**, com o cookie renovado na resposta (os anteriores deixam de valer) |
+| Todas as outras sessões | encerradas | encerradas |
+| Dispositivos confiáveis | todos deixam de valer | todos deixam de valer, inclusive o atual |
+
+A senha, o novo `SecurityStamp` e o aviso "sua senha foi alterada" são gravados no mesmo `SaveChanges`: ou tudo, ou nada. Depois da troca, o front deve buscar um token novo em `GET /csrf`. O log registra só o Id do usuário e o resultado, nunca senha ou token.
+
+### Senhas vazadas
+
+A senha nova (cadastro, recuperação e troca) é conferida no [Have I Been Pwned](https://haveibeenpwned.com/API/v3#PwnedPasswords) com *k-anonymity*: a API envia só os **5 primeiros caracteres do SHA-1** e compara o resto localmente. A senha e o hash completo nunca saem do servidor, e o pedido usa *padding* para o tamanho da resposta não dar pistas. Senha encontrada é recusada com `400`.
+
+**Se o serviço estiver fora do ar** (erro, resposta inválida ou mais de `Authentication:BreachedPasswords:TimeoutSeconds`, padrão 3 s), a senha é **aceita** e fica um aviso no log. É de propósito: um serviço de terceiros não pode impedir alguém de recuperar a conta, e a política de senha continua valendo. O login nunca faz essa consulta. Em produção, o servidor precisa alcançar `api.pwnedpasswords.com` por HTTPS.
+
+### Outbox de e-mails
+
+Nenhuma requisição espera o SMTP. A mensagem é gravada na tabela `EmailOutbox` no **mesmo `SaveChanges`** da operação (não existe usuário cadastrado sem o e-mail registrado, nem o contrário), e um `BackgroundService` envia.
+
+- **O que fica gravado:** destinatário, tipo do e-mail e situação. **Código e token nunca são gravados**: são gerados na hora do envio.
+- **Estados:** `Pending` (esperando) → `Processing` (um worker reservou) → `Sent` ou `Failed` (finais). Falha temporária volta para `Pending`.
+- **Novas tentativas:** até 8, com espera que dobra de 30 s até 30 min. Recusa definitiva do servidor (ex.: endereço inexistente) vai direto para `Failed`. E-mail que perdeu a utilidade também: o código de login vence em 5 minutos, e o de recuperação, em 30.
+- **Queda no meio do envio:** a reserva vale por 5 minutos. Se o processo cair, a mensagem volta a ser enviada quando o prazo acaba, sem ação manual.
+- **Concorrência:** a reserva é conferida por `rowversion`. Se dois workers disputarem a mesma mensagem, o banco só aceita um.
+- **Retenção:** `Sent` e `Failed` são apagadas 7 dias depois de finalizadas; pendentes, nunca. Apagar o usuário apaga as mensagens dele.
+- **Entrega "pelo menos uma vez":** se o SMTP aceitar o e-mail e o banco cair antes de gravar isso, ele é enviado de novo. O SMTP não tem como evitar; o `Message-ID` fixo ajuda o provedor a descartar a cópia.
+- **Acompanhamento:** o log traz tipo, Id do usuário, Id da mensagem, tentativa e a categoria do erro, sem endereço nem conteúdo. Falha definitiva sai como `Error`. Para ver o que está parado: `SELECT Purpose, Status, Attempts, NextAttemptAt, LastError FROM EmailOutbox WHERE Status <> 'Sent'`.
+
+Configuração (seção `Email:Outbox`, conferida na inicialização): `PollingIntervalSeconds` 5, `BatchSize` 10, `MaxAttempts` 8, `RetryBaseSeconds` 30, `RetryMaxSeconds` 1800, `LeaseSeconds` 300, `RetentionDays` 7. A requisição acorda o worker, então o intervalo só importa para as novas tentativas.
 
 ### Testando no Swagger (Development)
 
@@ -428,10 +473,11 @@ A resposta tem duas partes, que não se misturam:
 - **`isNearGoal`:** 80% da meta ou mais, sem ter chegado a ela.
 - **Leitura consistente:** tudo é lido numa transação `Serializable` curta, a mesma do patrimônio. Um pagamento gravado no meio aparece no saldo e nos compromissos, ou em nenhum dos dois. A quantidade de consultas é fixa, qualquer que seja o volume de dados.
 
-## Requisitos pendentes (obrigatórios)
+## Melhorias futuras
 
-- **Autenticação — próximos passos:** recuperação e troca de senha; MFA por app autenticador (opcional, além do código por e-mail); serviço de e-mail de produção; envio de e-mail em segundo plano (hoje o envio acontece durante a requisição, e o tempo de resposta pode variar); checagem de senha vazada (ex.: Have I Been Pwned, k-anonymity); Data Protection de produção (chaves em volume persistente e protegidas por certificado, ver "Publicação"); cache distribuído para o limite de reenvio se houver mais de uma instância.
-- **Banco:** criar os logins `pfm_app` e `pfm_migrator` (script em `scripts/sql`) e trocar a connection string da API para o `pfm_app`.
+- **MFA por aplicativo autenticador**, opcional, além do código por e-mail.
+- **Mais de uma instância:** cache distribuído para o limite de reenvio (hoje em memória).
+- **Front-end:** o e-mail de recuperação passa a trazer um link no lugar do token para copiar.
 
 ## Como rodar
 
@@ -449,7 +495,9 @@ Pré-requisitos: .NET 11 SDK, Docker Desktop.
 5. Rode a API: `dotnet run --project src/PFM.API --launch-profile https`
    Em Development: Scalar em `/scalar/v1`, Swagger UI em `/swagger`, documento OpenAPI em `/openapi/v1.json`.
 
-Testes: `dotnet test PFM.slnx`. Os testes de integração sobem um SQL Server descartável com Testcontainers, então o Docker precisa estar aberto.
+Para rodar também em desenvolvimento com o login restrito, crie os logins (ver "Banco de dados") e troque o `sa` pelo `pfm_app` na connection string dos User Secrets; as migrations passam a usar o `pfm_migrator`.
+
+Testes: `dotnet test PFM.slnx`. Neles, a API roda como `pfm_app` e as migrations como `pfm_migrator`, com os logins criados pelo mesmo script de produção. Os testes de integração sobem um SQL Server descartável com Testcontainers, então o Docker precisa estar aberto.
 
 ## Publicação (produção)
 
@@ -457,30 +505,106 @@ Em Development nada disso é exigido; fora dele a API **não sobe** se faltar al
 
 | Configuração | Exemplo (variável de ambiente) | Observação |
 |---|---|---|
-| `ConnectionStrings:DefaultConnection` | `ConnectionStrings__DefaultConnection` | com o login `pfm_app` (abaixo), nunca o `sa` |
-| `Logging:EmailHashKey` | `Logging__EmailHashKey` | chave aleatória, mínimo 32 caracteres, diferente da de desenvolvimento |
-| `Email:*` | `Email__From`, `Email__Smtp__Host`, `Email__Smtp__Port`, `Email__Smtp__Username`, `Email__Smtp__Password` | `Security: None` (sem TLS) é recusado fora de Development |
-| `AllowedHosts` | `AllowedHosts=api.seudominio.com.br` | domínios da API separados por `;`; `*` é recusado fora de Development |
-| `ForwardedHeaders:KnownProxies` | `ForwardedHeaders__KnownProxies__0=10.0.0.5` | IP do proxy reverso / load balancer (ver abaixo) |
+| `ConnectionStrings:DefaultConnection` | `ConnectionStrings__DefaultConnection` | **obrigatória**, com o login `pfm_app`; `sa` e `pfm_migrator` são recusados |
+| `Logging:EmailHashKey` | `Logging__EmailHashKey` | **obrigatória**; chave aleatória, mínimo 32 caracteres, diferente da de desenvolvimento |
+| `Email:From`, `Email:Smtp:Host` | `Email__From`, `Email__Smtp__Host` | **obrigatórias**; o remetente precisa ser um endereço válido |
+| `Email:Smtp:*` | `Email__Smtp__Port`, `Email__Smtp__Security`, `Email__Smtp__Username`, `Email__Smtp__Password` | conforme o provedor; `Security` precisa ser `StartTls` ou `SslOnConnect`; opções que aceitam seguir sem TLS são recusadas |
+| `AllowedHosts` | `AllowedHosts=api.seudominio.com.br` | **obrigatória**; domínios da API separados por `;`; `*` é recusado |
+| `DataProtection:KeysPath` | `DataProtection__KeysPath` | **obrigatória**; caminho absoluto de uma pasta persistente que já existe |
+| `DataProtection:CertificatePath` | `DataProtection__CertificatePath` | **obrigatória**; arquivo `.pfx` com chave privada RSA, fora da pasta das chaves |
+| `DataProtection:CertificatePassword` | `DataProtection__CertificatePassword` | senha do `.pfx` |
+| `DataProtection:PreviousCertificates` | `DataProtection__PreviousCertificates__0__Path`, `..._0__Password` | só depois de trocar o certificado (abaixo) |
+| `ForwardedHeaders:KnownProxies` | `ForwardedHeaders__KnownProxies__0=10.0.0.5` | **necessária atrás de um proxy**: IP do proxy reverso / load balancer (ver abaixo) |
+
+Opcionais, com padrão no `appsettings.json`: `Email:Outbox:*`, `Authentication:*` e `RateLimiting:*`.
 
 - **Proxy reverso:** com `ForwardedHeaders:KnownProxies` configurado, o primeiro middleware passa a usar o `X-Forwarded-For` e o `X-Forwarded-Proto` **só quando a conexão vem de um desses IPs**, e só o último salto (`ForwardLimit = 1`). Assim o limite por IP enxerga o cliente real. Sem a configuração, os headers são ignorados (todos os clientes atrás do proxy dividiriam o mesmo limite). Nunca coloque ali um IP que não seja do seu proxy: quem estiver nele pode escolher o próprio IP.
-- **Data Protection** (protege os cookies de sessão, login pendente e dispositivo confiável): a aplicação já usa o nome fixo `PFM`. Em produção, as chaves precisam:
-  - ficar num **volume persistente**, compartilhado por todas as instâncias (`PersistKeysToFileSystem`), senão todo deploy ou reinício desloga todo mundo e invalida os dispositivos confiáveis;
-  - ser **protegidas em repouso** por um certificado (`ProtectKeysWithCertificate`), com o certificado fora do volume das chaves.
+- **SMTP:** use o provedor de e-mail com TLS (`StartTls`, geralmente na porta 587, ou `SslOnConnect`, na 465) e uma credencial só para o PFM. O domínio do remetente precisa de SPF e DKIM configurados no provedor, senão os códigos caem no spam. SMTP fora do ar não derruba a API nem o cadastro: as mensagens esperam na Outbox.
 
-  Isso entra no código junto com a definição da hospedagem (caminho do volume e origem do certificado).
-- **Banco com permissões mínimas:** `scripts/sql/create-app-logins.sql` cria dois logins, sem nenhuma senha no arquivo (elas entram por `-v` no `sqlcmd`):
-  - `pfm_app` (`db_datareader` + `db_datawriter`): o único usado pela API;
-  - `pfm_migrator` (`db_owner` no banco do PFM): só para aplicar migrations, fora da API.
+### Data Protection: chaves e certificado
 
-  `sqlcmd -S <servidor> -U sa -C -i scripts/sql/create-app-logins.sql -v DatabaseName="PFM" AppPassword="<senha>" MigratorPassword="<outra senha>"`
-- **Uma instância só, por enquanto:** o limite por usuário no reenvio de códigos fica em memória. Com várias instâncias (ou depois de um reinício) cada uma conta separado. Com mais de uma instância, levar para um cache distribuído.
+As chaves do Data Protection protegem os cookies (sessão, login pendente, dispositivo confiável, CSRF) e os tokens de recuperação de senha. O nome da aplicação é fixo (`PFM`) e não deve mudar.
+
+- **Pasta das chaves:** um volume que sobreviva a deploy, reinício e troca de contêiner. A API não cria a pasta: se ela não existir (ex.: volume não montado), não sobe. Perder a pasta não perde dado financeiro, mas desloga todo mundo, invalida os dispositivos confiáveis e os tokens de recuperação.
+- **Permissões:** só o usuário que roda a API lê e grava na pasta (Linux: `chown <usuário> <pasta>` e `chmod 700 <pasta>`) e só ele lê o certificado (`chmod 400`). O certificado fica **fora** dessa pasta, em outro segredo ou volume, para uma cópia das chaves não levar junto o que as protege.
+- **Backup:** da pasta e do certificado, guardados separados. Sem o certificado, as chaves não abrem.
+- **Criar o certificado** (autoassinado serve, porque ninguém o valida: ele só cifra as chaves). As senhas são pedidas no terminal:
+
+  ```bash
+  openssl req -x509 -newkey rsa:3072 -keyout pfm-dp.key -out pfm-dp.crt -days 730 -subj "/CN=PFM Data Protection"
+  openssl pkcs12 -export -inkey pfm-dp.key -in pfm-dp.crt -out pfm-dp.pfx
+  rm pfm-dp.key pfm-dp.crt
+  ```
+- **Rotação das chaves:** automática, a cada 90 dias. As antigas continuam na pasta para ler o que já foi emitido: não apague.
+- **Renovação do certificado** (antes de vencer: com ele vencido, a API em execução continua, mas **não sobe de novo**):
+  1. gere o novo `.pfx`, com outro nome;
+  2. aponte `CertificatePath` e `CertificatePassword` para ele;
+  3. coloque o antigo em `PreviousCertificates` (um certificado já vencido é aceito aqui, só para leitura);
+  4. reinicie a API. Ninguém é deslogado.
+
+  Mantenha o antigo enquanto existirem na pasta chaves protegidas por ele. Se o certificado **vazar**, não o mantenha: apague as chaves da pasta e suba com um certificado novo. Todos precisarão fazer login de novo.
+
+O repositório nunca recebe certificado nem chave (`.gitignore`: `*.pfx`, `*.p12`, `*.pem`, `*.key`, `key-*.xml`).
+
+### Banco de dados: logins e migrations
+
+| Login | Permissão | Uso |
+|---|---|---|
+| `pfm_app` | `db_datareader` + `db_datawriter` | o único da API; não altera a estrutura do banco |
+| `pfm_migrator` | `db_owner` só no banco do PFM | só para aplicar migrations; nunca fica na configuração da API |
+| `sa` | administrador do servidor | só para criar o banco e os logins |
+
+**Criar os logins** (uma vez, com o banco já criado). As senhas entram por variáveis de ambiente, nunca pelo arquivo nem pela linha de comando, e não podem conter aspas simples:
+
+```bash
+read -rs AppPassword;      export AppPassword
+read -rs MigratorPassword; export MigratorPassword
+export DatabaseName=PFM
+sqlcmd -S <servidor> -U sa -C -b -i scripts/sql/create-app-logins.sql
+unset AppPassword MigratorPassword
+```
+
+No PowerShell: `$env:AppPassword = Read-Host -MaskInput` (idem para a outra) e `$env:DatabaseName = "PFM"`. O script pode ser rodado de novo sem efeito colateral: ele não troca a senha de quem já existe. `-C` aceita qualquer certificado do servidor SQL; em produção, com certificado válido, tire o `-C` e o `TrustServerCertificate`.
+
+**Aplicar migrations** com o `pfm_migrator`, de uma máquina com o SDK (não do servidor da API):
+
+```bash
+dotnet tool restore
+read -rs ConnectionStrings__DefaultConnection; export ConnectionStrings__DefaultConnection   # a do pfm_migrator
+dotnet ef database update --project src/PFM.Infrastructure --startup-project src/PFM.API
+unset ConnectionStrings__DefaultConnection
+```
+
+Se preferir revisar o SQL antes, gere um script que só aplica o que falta e rode-o com o `pfm_migrator`:
+
+```bash
+dotnet ef migrations script --idempotent -o migrations.sql --project src/PFM.Infrastructure --startup-project src/PFM.API
+sqlcmd -S <servidor> -U pfm_migrator -d PFM -C -b -I -i migrations.sql
+```
+
+(O `-I` é necessário por causa dos índices filtrados.) A API nunca aplica migrations sozinha.
+
+### Deploy e reinício
+
+1. Faça backup do banco.
+2. Aplique as migrations. A `AddEmailOutbox` só **cria** a tabela `EmailOutbox`: não altera nem apaga dados, e a versão anterior da API continua funcionando com ela.
+3. Pare a versão antiga e suba a nova, com as variáveis acima e os mesmos volume de chaves e certificado.
+4. Confira o log de início. Se faltar algo obrigatório, a API não sobe e a mensagem diz qual configuração corrigir.
+
+Ao reiniciar: sessões, dispositivos confiáveis e e-mails pendentes são mantidos; os limites em memória (reenvio por usuário e requisições por IP) recomeçam do zero. Dê ao processo pelo menos 30 segundos para encerrar, tempo de terminar um envio em andamento; se for morto antes, o e-mail é reenviado (e pode chegar duplicado).
+
+### Limitações conhecidas
+
+- **Uma instância só.** O limite de reenvio por usuário e o de requisições por IP ficam em memória: com várias instâncias, cada uma contaria separado. A Outbox já suporta mais de um worker, e as chaves podem ser compartilhadas.
+- **E-mail pode chegar duplicado** numa queda entre o aceite do SMTP e a gravação no banco (ver "Outbox de e-mails"). A cópia vai para o mesmo dono, com um código ou token novo.
+- **Sem limite de requisições geral** para rotas autenticadas; só as de autenticação têm limite.
+- **Login pendente** (senha certa, esperando o código) sobrevive até 5 minutos a uma troca de senha, mas ainda exige um código novo, enviado ao e-mail do dono.
 
 ### Riscos aceitos
 
 - **Código por e-mail reutilizável dentro da validade:** o código é um TOTP do Identity (sem tabela de códigos). Enquanto estiver válido (poucos minutos), o mesmo código pode ser usado de novo, por exemplo em outra aba com login pendente do mesmo usuário. Mitigação: validade curta, o código só vale junto com a senha certa (cookie de login pendente) e erros contam para o bloqueio.
 - **Bloqueio usado como negação de serviço:** quem souber o e-mail de alguém pode errar a senha 5 vezes de propósito e bloquear a conta por 15 minutos. É o preço de frear tentativas de senha; o limite por IP reduz o ritmo, e o bloqueio acaba sozinho.
-- **Tempo de resposta:** o cadastro e o reenvio de confirmação têm tempo mínimo de 3 s, mas um SMTP mais lento que isso ainda pode fazer a resposta de uma conta pendente demorar mais. O envio em segundo plano (próximos passos) resolve de vez.
+- **Checagem de senha vazada indisponível:** com o serviço fora do ar, uma senha vazada pode ser aceita (ver "Senhas vazadas"). O aviso fica no log.
 
 ## Roadmap
 
@@ -498,3 +622,4 @@ Em Development nada disso é exigido; fora dele a API **não sobe** se faltar al
 - [x] Patrimônio líquido, com registro mensal e correções
 - [x] Dashboard com a visão financeira consolidada
 - [x] CI com GitHub Actions
+- [x] Recuperação e troca de senha, Outbox de e-mails e preparação para produção
