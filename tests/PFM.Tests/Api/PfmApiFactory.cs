@@ -1,5 +1,9 @@
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Mvc.Testing;
+using Microsoft.AspNetCore.TestHost;
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Hosting;
+using PFM.Infrastructure.Email.Outbox;
 
 namespace PFM.Tests.Api;
 
@@ -21,7 +25,12 @@ public sealed class PfmApiFactory : WebApplicationFactory<Program>
         builder.UseEnvironment("Development");
         builder.UseSetting("ConnectionStrings:DefaultConnection", FakeConnectionString);
         ApplyRequiredTestSettings(builder);
+        builder.ConfigureTestServices(RemoveEmailWorker);
     }
+
+    /// <summary>Sem o worker da Outbox: aqui não há banco, e nos testes de API a entrega é feita na hora certa pelo próprio teste.</summary>
+    internal static void RemoveEmailWorker(IServiceCollection services) => services.Remove(services.Single(d =>
+        d.ServiceType == typeof(IHostedService) && d.ImplementationType == typeof(EmailOutboxWorker)));
 
     /// <summary>
     /// Configuração obrigatória (validada na inicialização) com valores de teste, para os testes não dependerem

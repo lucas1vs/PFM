@@ -1,5 +1,6 @@
 using Microsoft.AspNetCore.Identity;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.EntityFrameworkCore.Diagnostics;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
@@ -9,6 +10,7 @@ using PFM.Application.Common;
 using PFM.Application.Common.Email;
 using PFM.Application.Common.Persistence;
 using PFM.Infrastructure.Email;
+using PFM.Infrastructure.Email.Outbox;
 using PFM.Infrastructure.Identity;
 using PFM.Infrastructure.Persistence;
 
@@ -16,7 +18,9 @@ namespace PFM.Infrastructure;
 
 public static class DependencyInjection
 {
-    private const string ConnectionStringName = "DefaultConnection";
+    public const string ConnectionStringName = "DefaultConnection";
+
+    private const string PasswordResetTokenProvider = "PasswordReset";
 
     public static IServiceCollection AddInfrastructure(this IServiceCollection services, IConfiguration configuration)
     {
@@ -37,7 +41,10 @@ public static class DependencyInjection
         // contexto reaproveitado do pool carregaria o usuário de outra requisição para o filtro global.
         services.AddDbContext<AppDbContext>(options =>
             options.UseSqlServer(connectionString, sql =>
-                sql.MigrationsAssembly(typeof(AppDbContext).Assembly.FullName)));
+                sql.MigrationsAssembly(typeof(AppDbContext).Assembly.FullName))
+                // O EF registraria a exceção inteira a cada gravação recusada, e a mensagem do SQL Server para chave
+                // duplicada traz o valor (e-mail, nome da fonte). Quem trata a exceção já registra o necessário.
+                .ConfigureWarnings(warnings => warnings.Ignore(CoreEventId.SaveChangesFailed)));
 
         // A Application acessa os dados pela interface; é a MESMA instância (scoped) do AppDbContext da requisição.
         services.AddScoped<IAppDbContext>(provider => provider.GetRequiredService<AppDbContext>());
@@ -50,7 +57,14 @@ public static class DependencyInjection
             .AddUserManager<AppUserManager>()
             .AddSignInManager()
             // Códigos de 6 dígitos por e-mail (TOTP do Identity), usados na confirmação e no login.
-            .AddTokenProvider<EmailTokenProvider<AppUser>>(TokenOptions.DefaultEmailProvider);
+            .AddTokenProvider<EmailTokenProvider<AppUser>>(TokenOptions.DefaultEmailProvider)
+            // Recuperação de senha: token longo, protegido pelo Data Protection e ligado ao SecurityStamp (uso único).
+            .AddTokenProvider<DataProtectorTokenProvider<AppUser>>(PasswordResetTokenProvider)
+            // Senhas que já vazaram são recusadas no cadastro, na troca e na recuperação.
+            .AddPasswordValidator<BreachedPasswordValidator>();
+        services.Configure<DataProtectionTokenProviderOptions>(options =>
+            options.TokenLifespan = AuthEmails.PasswordResetTokenLifespan);
+        AddBreachedPasswordClient(services, configuration);
 
         services.AddScoped<IAuthService, IdentityAuthService>();
 
@@ -75,8 +89,44 @@ public static class DependencyInjection
         services.AddOptions<EmailOptions>().Bind(configuration.GetSection(EmailOptions.SectionName)).ValidateOnStart();
         services.AddSingleton<IValidateOptions<EmailOptions>, EmailOptionsValidator>();
         services.AddScoped<IEmailSender, SmtpEmailSender>();
+        AddEmailOutbox(services, configuration);
 
         return services;
+    }
+
+    /// <summary>E-mails gravados no banco e enviados em segundo plano: a requisição não espera o SMTP.</summary>
+    private static void AddEmailOutbox(IServiceCollection services, IConfiguration configuration)
+    {
+        services.AddOptions<EmailOutboxOptions>()
+            .Bind(configuration.GetSection(EmailOutboxOptions.SectionName))
+            .Validate(options => options.IsValid,
+                $"Configuração '{EmailOutboxOptions.SectionName}' inválida: valores positivos, BatchSize até 100, " +
+                "RetryMaxSeconds >= RetryBaseSeconds e LeaseSeconds >= 30.")
+            .ValidateOnStart();
+        services.AddSingleton<EmailOutboxSignal>();
+        services.AddSingleton<EmailOutboxProcessor>();
+        services.AddScoped<EmailOutbox>();
+        services.AddScoped<EmailOutboxRenderer>();
+        services.AddHostedService<EmailOutboxWorker>();
+    }
+
+    private static void AddBreachedPasswordClient(IServiceCollection services, IConfiguration configuration)
+    {
+        services.AddOptions<BreachedPasswordOptions>()
+            .Bind(configuration.GetSection(BreachedPasswordOptions.SectionName))
+            .Validate(options => options.TimeoutSeconds is >= 1 and <= 30,
+                $"'{BreachedPasswordOptions.SectionName}:TimeoutSeconds' deve estar entre 1 e 30.")
+            .ValidateOnStart();
+        services.AddHttpClient(BreachedPasswordValidator.HttpClientName, (provider, client) =>
+            {
+                client.BaseAddress = new Uri("https://api.pwnedpasswords.com/");
+                client.Timeout = TimeSpan.FromSeconds(provider.GetRequiredService<IOptions<BreachedPasswordOptions>>().Value.TimeoutSeconds);
+                client.MaxResponseContentBufferSize = 1024 * 1024;
+                client.DefaultRequestHeaders.UserAgent.ParseAdd("PFM-API");
+                client.DefaultRequestHeaders.Add("Add-Padding", "true");
+            })
+            // Os logs do HttpClient trazem a URL, que tem o começo do hash da senha.
+            .RemoveAllLoggers();
     }
 
     /// <summary>Regras de conta combinadas para o projeto.</summary>
@@ -101,6 +151,7 @@ public static class DependencyInjection
 
         // Só entra quem confirmou o e-mail (código de 6 dígitos enviado no cadastro).
         options.Tokens.EmailConfirmationTokenProvider = TokenOptions.DefaultEmailProvider;
+        options.Tokens.PasswordResetTokenProvider = PasswordResetTokenProvider;
         options.SignIn.RequireConfirmedEmail = true;
         options.SignIn.RequireConfirmedAccount = false;
     }

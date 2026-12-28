@@ -1,23 +1,26 @@
 using System.Net;
-using Microsoft.AspNetCore.DataProtection;
 using Microsoft.AspNetCore.HttpOverrides;
+using Microsoft.Data.SqlClient;
 using Microsoft.Extensions.Options;
+using PFM.Infrastructure;
 
 namespace PFM.API.Hosting;
 
 /// <summary>
-/// Preparação para publicar a API: proxy reverso (Forwarded Headers), Data Protection e hosts permitidos.
+/// Preparação para publicar a API: proxy reverso (Forwarded Headers), login do banco, hosts permitidos e Data Protection.
 /// Em Development, sem configuração, nada muda.
 /// </summary>
 public static class DeploymentSetup
 {
     public const string KnownProxiesSection = "ForwardedHeaders:KnownProxies";
-    public const string DataProtectionApplicationName = "PFM";
+
+    private static readonly HashSet<string> PrivilegedLogins = new(StringComparer.OrdinalIgnoreCase) { "sa", "pfm_migrator" };
 
     public static IServiceCollection AddDeploymentSettings(
         this IServiceCollection services, IConfiguration configuration, IHostEnvironment environment)
     {
         EnsureAllowedHostsIsRestricted(configuration["AllowedHosts"], environment);
+        EnsureDatabaseLoginIsRestricted(configuration.GetConnectionString(DependencyInjection.ConnectionStringName), environment);
 
         var knownProxies = ParseKnownProxies(configuration.GetSection(KnownProxiesSection).Get<string[]>());
         services.Configure<ForwardedHeadersOptions>(options =>
@@ -34,11 +37,26 @@ public static class DeploymentSetup
             }
         });
 
-        // O nome fixo isola as chaves da aplicação e não depende da pasta em que ela roda.
-        // Em produção as chaves também precisam ficar em volume persistente e protegidas (ver README).
-        services.AddDataProtection().SetApplicationName(DataProtectionApplicationName);
+        return services.AddPersistentDataProtection(configuration, environment, TimeProvider.System);
+    }
 
-        return services;
+    /// <summary>
+    /// Fora de Development, a API não sobe com um login que pode mais do que ler e gravar dados: o administrador do servidor
+    /// (<c>sa</c>) e o login das migrations. O esperado é o <c>pfm_app</c> (ver scripts/sql/create-app-logins.sql).
+    /// </summary>
+    public static void EnsureDatabaseLoginIsRestricted(string? connectionString, IHostEnvironment environment)
+    {
+        if (environment.IsDevelopment())
+        {
+            return;
+        }
+
+        var login = new SqlConnectionStringBuilder(connectionString).UserID.Trim();
+        if (PrivilegedLogins.Contains(login))
+        {
+            throw new InvalidOperationException(
+                $"Em '{environment.EnvironmentName}', a API não pode usar o login '{login}'. Use o 'pfm_app', que só lê e grava dados.");
+        }
     }
 
     /// <summary>

@@ -4,13 +4,15 @@
     - pfm_app:      usado pela API em execução. Só lê e grava dados (db_datareader + db_datawriter).
     - pfm_migrator: usado SÓ para aplicar migrations (db_owner no banco do PFM). Não vai para a API.
 
-    Nenhuma senha fica neste arquivo: elas entram como variáveis do sqlcmd, na hora de rodar.
-    Rode conectado como administrador (ex.: sa), com o banco já criado:
+    Nenhuma senha fica neste arquivo. O sqlcmd lê as variáveis abaixo do ambiente, e assim as senhas não aparecem na lista de
+    processos nem no histórico do terminal. Rode conectado como administrador (ex.: sa), com o banco já criado:
 
-        sqlcmd -S 127.0.0.1,1433 -U sa -C -i scripts/sql/create-app-logins.sql
-            -v DatabaseName="PFM" AppPassword="<senha forte>" MigratorPassword="<outra senha forte>"
+        read -rs AppPassword;      export AppPassword         # PowerShell: $env:AppPassword = Read-Host -MaskInput
+        read -rs MigratorPassword; export MigratorPassword
+        export DatabaseName=PFM
+        sqlcmd -S 127.0.0.1,1433 -U sa -C -b -i scripts/sql/create-app-logins.sql
 
-    (o sqlcmd pede a senha do sa; não a coloque na linha de comando.)
+    (o sqlcmd pede a senha do sa.) Depois, limpe as variáveis: unset AppPassword MigratorPassword.
     As senhas NÃO podem conter aspas simples ('): elas entram dentro de N'...' no CREATE LOGIN.
     O script pode ser rodado de novo: o que já existe é mantido (as senhas não são trocadas).
 */
@@ -18,7 +20,7 @@
 SET NOCOUNT ON;
 
 IF N'$(AppPassword)' = N'' OR N'$(MigratorPassword)' = N''
-    THROW 50000, N'Informe AppPassword e MigratorPassword com -v.', 1;
+    THROW 50000, N'Defina as variáveis de ambiente AppPassword e MigratorPassword.', 1;
 
 USE [master];
 

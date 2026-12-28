@@ -11,6 +11,7 @@ using PFM.Application.Auth;
 using PFM.Application.Common.Persistence;
 using PFM.Infrastructure.Identity;
 using PFM.Infrastructure.Persistence;
+using PFM.Tests.Infrastructure;
 
 namespace PFM.Tests.Api;
 
@@ -70,8 +71,16 @@ public sealed class ApiPipelineTests(PfmApiFactory factory) : IClassFixture<PfmA
     [Fact]
     public async Task ScalarEOpenApi_ForaDeDevelopment_NaoSaoExpostos()
     {
+        using var dataProtection = new DataProtectionFolder();
         using var client = factory
-            .WithWebHostBuilder(builder => builder.UseEnvironment("Production").UseSetting("AllowedHosts", "localhost"))
+            .WithWebHostBuilder(builder =>
+            {
+                builder.UseEnvironment("Production").UseSetting("AllowedHosts", "localhost");
+                foreach (var (key, value) in dataProtection.Settings(dataProtection.CreateCertificate()))
+                {
+                    builder.UseSetting(key, value);
+                }
+            })
             .CreateClient();
 
         // Fora de Development as rotas não existem; a política padrão (exigir login) responde 401
@@ -150,6 +159,12 @@ public sealed class ApiPipelineTests(PfmApiFactory factory) : IClassFixture<PfmA
 
         public Task<bool> ResendLoginCodeAsync(CancellationToken cancellationToken = default) =>
             throw new InvalidOperationException(SecretExceptionMessage);
+
+        public Task ForgotPasswordAsync(ForgotPasswordRequest request, CancellationToken cancellationToken = default) => throw new InvalidOperationException(SecretExceptionMessage);
+
+        public Task<PasswordUpdateResult> ResetPasswordAsync(ResetPasswordRequest request, CancellationToken cancellationToken = default) => throw new InvalidOperationException(SecretExceptionMessage);
+
+        public Task<PasswordUpdateResult> ChangePasswordAsync(ChangePasswordRequest request, CancellationToken cancellationToken = default) => throw new InvalidOperationException(SecretExceptionMessage);
 
         public Task<LogoutResult> LogoutAsync() => throw new InvalidOperationException(SecretExceptionMessage);
 

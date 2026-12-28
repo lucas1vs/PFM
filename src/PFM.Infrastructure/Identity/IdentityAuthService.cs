@@ -1,24 +1,30 @@
 using Microsoft.AspNetCore.Identity;
+using Microsoft.Data.SqlClient;
+using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Logging;
 using PFM.Application.Auth;
-using PFM.Application.Common.Email;
+using PFM.Infrastructure.Email.Outbox;
+using PFM.Infrastructure.Persistence;
 
 namespace PFM.Infrastructure.Identity;
 
 /// <summary>
-/// Cadastro, confirmação de e-mail e login em duas etapas com ASP.NET Core Identity.
+/// Cadastro, confirmação de e-mail, login em duas etapas e senha (troca e recuperação) com ASP.NET Core Identity.
 /// <list type="bullet">
 /// <item>Códigos de 6 dígitos gerados pelo provedor de e-mail do Identity (TOTP ligado ao SecurityStamp):
 /// não há tabela de códigos. Códigos errados contam para o bloqueio (5 → 15 minutos).</item>
 /// <item>Respostas genéricas: o cliente nunca sabe se o e-mail existe, se a senha estava errada
 /// ou se a conta está bloqueada. O motivo real vai para o log.</item>
-/// <item>Logs nunca contêm senha, código nem e-mail em texto puro: só o Id do usuário ou um hash do e-mail.</item>
+/// <item>E-mails vão para a Outbox (<see cref="EmailOutbox"/>), nunca direto para o SMTP: a requisição não espera o envio, e
+/// o cadastro e a troca de senha são gravados junto com a mensagem.</item>
+/// <item>Logs nunca contêm senha, código, token nem e-mail em texto puro: só o Id do usuário ou um hash do e-mail.</item>
 /// </list>
 /// </summary>
 internal sealed class IdentityAuthService(
     AppUserManager userManager,
     SignInManager<AppUser> signInManager,
-    IEmailSender emailSender,
+    EmailOutbox outbox,
+    AppDbContext dbContext,
     EmailHasher emailHasher,
     CodeResendLimiter resendLimiter,
     ILogger<IdentityAuthService> logger) : IAuthService
@@ -36,6 +42,7 @@ internal sealed class IdentityAuthService(
         var email = AuthRules.NormalizeEmail(request.Email);
         var user = new AppUser
         {
+            Id = Guid.NewGuid(), // já definido aqui porque a mensagem da Outbox aponta para o usuário
             UserName = email,
             Email = email,
             DisplayName = AuthRules.NormalizeName(request.Name),
@@ -43,19 +50,18 @@ internal sealed class IdentityAuthService(
             TwoFactorEnabled = true,
         };
 
-        var result = await userManager.CreateAsync(user, request.Password);
+        var result = await CreateWithConfirmationEmailAsync(user, request.Password);
         if (result.Succeeded)
         {
             logger.LogInformation("Usuário {UserId} cadastrado.", user.Id);
-            await SendConfirmationCodeAsync(user, cancellationToken);
+            resendLimiter.RecordSend(user.Id, AuthEmails.ConfirmationPurpose);
             return RegisterResult.Success;
         }
 
         if (result.Errors.Any(e => DuplicateErrorCodes.Contains(e.Code)))
         {
             // Mesmo resultado do sucesso, para não revelar que o e-mail já existe. Os e-mails ao dono passam pelo
-            // limite por usuário (senão o cadastro repetido contornaria o limite do reenvio); o tempo de resposta
-            // igual para todos os casos fica no piso do POST /register.
+            // limite por usuário (senão o cadastro repetido contornaria o limite do reenvio).
             var existing = await userManager.FindByEmailAsync(email);
             logger.LogInformation("Cadastro com e-mail já existente (hash {EmailHash}).", emailHasher.Hash(email));
             if (existing is not null)
@@ -65,13 +71,9 @@ internal sealed class IdentityAuthService(
                 {
                     logger.LogInformation("E-mail do cadastro repetido limitado para o usuário {UserId} ({Purpose}).", existing.Id, purpose);
                 }
-                else if (existing.EmailConfirmed)
-                {
-                    await TrySendAsync(AuthEmails.RegistrationAttempt(existing.Email!, existing.DisplayName), existing.Id, cancellationToken);
-                }
                 else
                 {
-                    await SendConfirmationCodeAsync(existing, cancellationToken, alreadyCounted: true);
+                    await outbox.EnqueueAsync(existing, purpose, cancellationToken);
                 }
             }
 
@@ -85,6 +87,36 @@ internal sealed class IdentityAuthService(
             .ToDictionary(g => g.Key, g => g.Select(e => e.Description).ToArray());
 
         return RegisterResult.Invalid(errors);
+    }
+
+    /// <summary>
+    /// Cria o usuário e a mensagem de confirmação no MESMO <c>SaveChanges</c> (o do UserStore): não existe conta criada sem
+    /// o e-mail registrado, nem e-mail de uma conta que não foi criada.
+    /// </summary>
+    private async Task<IdentityResult> CreateWithConfirmationEmailAsync(AppUser user, string password)
+    {
+        var confirmation = outbox.Add(user, AuthEmails.ConfirmationPurpose);
+        try
+        {
+            var result = await userManager.CreateAsync(user, password);
+            if (result.Succeeded)
+            {
+                outbox.NotifyCommitted();
+            }
+            else
+            {
+                outbox.Discard(confirmation);
+            }
+
+            return result;
+        }
+        catch (DbUpdateException ex) when (ex.InnerException is SqlException { Number: 2601 or 2627 })
+        {
+            // Dois cadastros simultâneos com o mesmo e-mail: o índice único recusou este. É um cadastro repetido como outro
+            // qualquer; sem isto, viraria 500 (revelando o e-mail) e o e-mail iria para o log dentro da exceção.
+            dbContext.ChangeTracker.Clear();
+            return IdentityResult.Failed(new IdentityErrorDescriber().DuplicateEmail(string.Empty));
+        }
     }
 
     public async Task<bool> ConfirmEmailAsync(ConfirmEmailRequest request, CancellationToken cancellationToken = default)
@@ -151,7 +183,101 @@ internal sealed class IdentityAuthService(
             return;
         }
 
-        await SendConfirmationCodeAsync(user, cancellationToken, alreadyCounted: true);
+        await outbox.EnqueueAsync(user, AuthEmails.ConfirmationPurpose, cancellationToken);
+    }
+
+    /// <summary>
+    /// Só conta com e-mail confirmado recebe o token; nos outros casos nada sai, e só o log sabe. Conta bloqueada também pode
+    /// pedir: recuperar a senha é a saída de quem foi bloqueado por tentativas de outra pessoa.
+    /// </summary>
+    public async Task ForgotPasswordAsync(ForgotPasswordRequest request, CancellationToken cancellationToken = default)
+    {
+        var email = AuthRules.NormalizeEmail(request.Email);
+        var user = await userManager.FindByEmailAsync(email);
+        if (user is null || !user.EmailConfirmed)
+        {
+            logger.LogInformation("Recuperação de senha ignorada: sem conta confirmada (hash {EmailHash}).", emailHasher.Hash(email));
+            return;
+        }
+
+        if (!resendLimiter.TryAcquireResend(user.Id, AuthEmails.PasswordResetPurpose))
+        {
+            logger.LogInformation("Recuperação de senha limitada para o usuário {UserId}.", user.Id);
+            return;
+        }
+
+        await outbox.EnqueueAsync(user, AuthEmails.PasswordResetPurpose, cancellationToken);
+        logger.LogInformation("Recuperação de senha pedida para o usuário {UserId}.", user.Id);
+    }
+
+    public async Task<PasswordUpdateResult> ResetPasswordAsync(ResetPasswordRequest request, CancellationToken cancellationToken = default)
+    {
+        var email = AuthRules.NormalizeEmail(request.Email);
+        var user = await userManager.FindByEmailAsync(email);
+        if (user is null)
+        {
+            logger.LogInformation("Recuperação de senha recusada: e-mail não cadastrado (hash {EmailHash}).", emailHasher.Hash(email));
+            return PasswordUpdateResult.Refused;
+        }
+
+        return await UpdatePasswordAsync(user, nameof(ResetPasswordRequest.NewPassword),
+            () => userManager.ResetPasswordAndUnlockAsync(user, request.Token.Trim(), request.NewPassword));
+    }
+
+    /// <summary>
+    /// As outras sessões e todos os dispositivos confiáveis deixam de valer (SecurityStamp novo). A sessão atual continua: o
+    /// cookie dela é emitido de novo com o stamp novo, na mesma resposta.
+    /// </summary>
+    public async Task<PasswordUpdateResult> ChangePasswordAsync(ChangePasswordRequest request, CancellationToken cancellationToken = default)
+    {
+        var user = await userManager.GetUserAsync(signInManager.Context.User);
+        if (user is null)
+        {
+            return PasswordUpdateResult.Refused;
+        }
+
+        var result = await UpdatePasswordAsync(user, nameof(ChangePasswordRequest.NewPassword),
+            () => userManager.ChangePasswordIfNotLockedOutAsync(user, request.CurrentPassword, request.NewPassword));
+        if (result.Status == PasswordUpdateStatus.Succeeded)
+        {
+            await signInManager.ForgetTwoFactorClientAsync();
+            await signInManager.RefreshSignInAsync(user);
+        }
+
+        return result;
+    }
+
+    /// <summary>Grava a senha nova junto com o aviso ao dono (mesmo <c>SaveChanges</c>) e traduz o resultado do Identity.</summary>
+    private async Task<PasswordUpdateResult> UpdatePasswordAsync(AppUser user, string passwordField, Func<Task<IdentityResult>> update)
+    {
+        var notice = outbox.Add(user, AuthEmails.PasswordChangedPurpose);
+        var result = await update();
+        if (result.Succeeded)
+        {
+            outbox.NotifyCommitted();
+            logger.LogInformation("Senha do usuário {UserId} alterada; as outras sessões e os dispositivos confiáveis foram revogados.", user.Id);
+            return PasswordUpdateResult.Succeeded;
+        }
+
+        outbox.Discard(notice);
+        logger.LogInformation("Senha do usuário {UserId} não foi alterada: {Errors}.", user.Id, ErrorCodes(result));
+
+        var codes = result.Errors.Select(e => e.Code).ToList();
+        if (codes.Contains(nameof(IdentityErrorDescriber.PasswordMismatch)))
+        {
+            // Sessão roubada: errar a senha atual conta para o bloqueio, como no login.
+            await RegisterFailedAttemptAsync(user);
+            return PasswordUpdateResult.Refused;
+        }
+
+        if (codes.Contains(nameof(IdentityErrorDescriber.InvalidToken)) || codes.Contains(AppUserManager.LockedOutErrorCode))
+        {
+            return PasswordUpdateResult.Refused;
+        }
+
+        return AppUserManager.IsConcurrencyFailure(result)
+            ? PasswordUpdateResult.Conflict
+            : PasswordUpdateResult.Invalid(passwordField, result.Errors.Select(e => e.Description).ToArray());
     }
 
     public async Task<LoginResult> LoginAsync(LoginRequest request, CancellationToken cancellationToken = default)
@@ -178,7 +304,7 @@ internal sealed class IdentityAuthService(
 
         if (result.RequiresTwoFactor)
         {
-            await SendLoginCodeAsync(user, cancellationToken);
+            await SendCodeAsync(user, AuthEmails.LoginCodePurpose, cancellationToken);
             logger.LogInformation("Senha correta para o usuário {UserId}; código de acesso enviado.", user.Id);
             return LoginResult.RequiresCode;
         }
@@ -245,7 +371,7 @@ internal sealed class IdentityAuthService(
             return true;
         }
 
-        await SendLoginCodeAsync(user, cancellationToken, alreadyCounted: true);
+        await outbox.EnqueueAsync(user, AuthEmails.LoginCodePurpose, cancellationToken);
         return true;
     }
 
@@ -297,7 +423,7 @@ internal sealed class IdentityAuthService(
             return LoginResult.Failed;
         }
 
-        await SendConfirmationCodeAsync(user, cancellationToken);
+        await SendCodeAsync(user, AuthEmails.ConfirmationPurpose, cancellationToken);
         logger.LogInformation("Login recusado: e-mail do usuário {UserId} não confirmado; novo código enviado.", user.Id);
         return LoginResult.EmailNotConfirmed;
     }
@@ -352,43 +478,10 @@ internal sealed class IdentityAuthService(
 
     private static string ErrorCodes(IdentityResult result) => string.Join(",", result.Errors.Select(e => e.Code));
 
-    /// <summary>Gera e envia o código. Todo envio conta para o limite de reenvio (<see cref="CodeResendLimiter"/>).</summary>
-    private async Task SendConfirmationCodeAsync(AppUser user, CancellationToken cancellationToken, bool alreadyCounted = false)
+    /// <summary>Registra o envio do código. Todo envio conta para o limite de reenvio (<see cref="CodeResendLimiter"/>).</summary>
+    private async Task SendCodeAsync(AppUser user, string purpose, CancellationToken cancellationToken)
     {
-        if (!alreadyCounted)
-        {
-            resendLimiter.RecordSend(user.Id, AuthEmails.ConfirmationPurpose);
-        }
-
-        var code = await userManager.GenerateEmailConfirmationTokenAsync(user);
-        await TrySendAsync(AuthEmails.Confirmation(user.Email!, user.DisplayName, code), user.Id, cancellationToken);
-    }
-
-    private async Task SendLoginCodeAsync(AppUser user, CancellationToken cancellationToken, bool alreadyCounted = false)
-    {
-        if (!alreadyCounted)
-        {
-            resendLimiter.RecordSend(user.Id, AuthEmails.LoginCodePurpose);
-        }
-
-        var code = await userManager.GenerateTwoFactorTokenAsync(user, CodeProvider);
-        await TrySendAsync(AuthEmails.LoginCode(user.Email!, user.DisplayName, code), user.Id, cancellationToken);
-    }
-
-    /// <summary>
-    /// Uma falha no envio não derruba a requisição nem muda a resposta (o usuário pode pedir reenvio);
-    /// o erro vai para o log sem destinatário nem conteúdo.
-    /// </summary>
-    private async Task TrySendAsync(EmailMessage message, Guid userId, CancellationToken cancellationToken)
-    {
-        try
-        {
-            await emailSender.SendAsync(message, cancellationToken);
-        }
-        catch (Exception ex) when (ex is not OperationCanceledException)
-        {
-            logger.LogError("Falha ao enviar o e-mail '{Purpose}' ao usuário {UserId}: {ErrorType}.",
-                message.Purpose, userId, ex.GetType().Name);
-        }
+        resendLimiter.RecordSend(user.Id, purpose);
+        await outbox.EnqueueAsync(user, purpose, cancellationToken);
     }
 }

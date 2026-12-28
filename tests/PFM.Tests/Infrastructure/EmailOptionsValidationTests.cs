@@ -99,6 +99,20 @@ public sealed class EmailOptionsValidationTests
         Assert.Equal(accepted, Validate(options, environment).Succeeded);
     }
 
+    // Estas opções seguem em texto puro se o servidor não anunciar TLS.
+    [Theory]
+    [InlineData(SecureSocketOptions.Auto, false)]
+    [InlineData(SecureSocketOptions.StartTlsWhenAvailable, false)]
+    [InlineData(SecureSocketOptions.StartTls, true)]
+    [InlineData(SecureSocketOptions.SslOnConnect, true)]
+    public void ForaDeDevelopment_SoAceitaOpcoesQueExigemTls(SecureSocketOptions security, bool accepted)
+    {
+        var options = Valid();
+        options.Smtp.Security = security;
+
+        Assert.Equal(accepted, Validate(options, "Production").Succeeded);
+    }
+
     [Fact]
     public void TimeoutPadrao_Eh15Segundos()
     {

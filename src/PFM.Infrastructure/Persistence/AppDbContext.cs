@@ -17,6 +17,7 @@ using PFM.Domain.NetWorth;
 using PFM.Domain.Recurrences;
 using PFM.Domain.SavingsBoxes;
 using PFM.Domain.Transactions;
+using PFM.Infrastructure.Email.Outbox;
 using PFM.Infrastructure.Identity;
 
 namespace PFM.Infrastructure.Persistence;
@@ -89,6 +90,9 @@ public sealed class AppDbContext(DbContextOptions<AppDbContext> options, ICurren
     public DbSet<NetWorthSnapshot> NetWorthSnapshots => Set<NetWorthSnapshot>();
 
     public DbSet<NetWorthCorrection> NetWorthCorrections => Set<NetWorthCorrection>();
+
+    /// <summary>E-mails a enviar. Interno: só a Infrastructure usa (não está no <see cref="IAppDbContext"/>).</summary>
+    internal DbSet<EmailOutboxMessage> EmailOutbox => Set<EmailOutboxMessage>();
 
     /// <summary>
     /// Lido pelo EF Core a cada consulta (parametrizado por instância do contexto).

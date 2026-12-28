@@ -42,7 +42,7 @@ public sealed class EmailOptions
 
 /// <summary>
 /// Validação da seção "Email" na inicialização (ValidateOnStart): a aplicação não sobe com o e-mail mal configurado.
-/// Fora do Development, exige conexão protegida (Security diferente de None): senha do SMTP e códigos não podem
+/// Fora do Development, exige conexão protegida (Security StartTls ou SslOnConnect): senha do SMTP e códigos não podem
 /// trafegar em texto puro.
 /// </summary>
 internal sealed class EmailOptionsValidator(IHostEnvironment environment) : IValidateOptions<EmailOptions>
@@ -55,6 +55,10 @@ internal sealed class EmailOptionsValidator(IHostEnvironment environment) : IVal
         if (string.IsNullOrWhiteSpace(options.From))
         {
             errors.Add($"Defina '{section}:From' (remetente).");
+        }
+        else if (!MailboxAddress.TryParse(options.From, out _))
+        {
+            errors.Add($"'{section}:From' não é um remetente válido (ex.: PFM <no-reply@seudominio.com.br>).");
         }
 
         if (string.IsNullOrWhiteSpace(options.Smtp.Host))
@@ -77,9 +81,10 @@ internal sealed class EmailOptionsValidator(IHostEnvironment environment) : IVal
             errors.Add($"'{section}:Smtp:Username' foi definido sem '{section}:Smtp:Password'.");
         }
 
-        if (options.Smtp.Security == SecureSocketOptions.None && !environment.IsDevelopment())
+        // Auto e StartTlsWhenAvailable também não servem: enviam em texto puro se o servidor (ou alguém no meio) não oferecer TLS.
+        if (options.Smtp.Security is not (SecureSocketOptions.StartTls or SecureSocketOptions.SslOnConnect) && !environment.IsDevelopment())
         {
-            errors.Add($"'{section}:Smtp:Security' = None só é permitido em Development (use StartTls ou SslOnConnect).");
+            errors.Add($"'{section}:Smtp:Security' = {options.Smtp.Security} só é permitido em Development (use StartTls ou SslOnConnect).");
         }
 
         return errors.Count == 0 ? ValidateOptionsResult.Success : ValidateOptionsResult.Fail(errors);
@@ -101,8 +106,14 @@ internal sealed class SmtpEmailSender(IOptions<EmailOptions> options, ILogger<Sm
         }
 
         var mime = new MimeMessage();
-        mime.From.Add(MailboxAddress.Parse(settings.From));
-        mime.To.Add(MailboxAddress.Parse(message.To));
+        var from = MailboxAddress.Parse(settings.From);
+        mime.From.Add(from);
+        mime.To.Add(MailboxAddress.TryParse(message.To, out var to) ? to : throw new EmailRejectedException("InvalidRecipient"));
+        if (message.MessageId is not null)
+        {
+            mime.MessageId = $"{message.MessageId}@{from.Domain}";
+        }
+
         mime.Subject = message.Subject;
         mime.Body = new BodyBuilder { TextBody = message.TextBody, HtmlBody = message.HtmlBody }.ToMessageBody();
 
@@ -113,9 +124,24 @@ internal sealed class SmtpEmailSender(IOptions<EmailOptions> options, ILogger<Sm
             await client.AuthenticateAsync(settings.Smtp.Username, settings.Smtp.Password ?? string.Empty, cancellationToken);
         }
 
-        await client.SendAsync(new SendRequest(mime), cancellationToken);
-        await client.DisconnectAsync(quit: true, cancellationToken);
+        try
+        {
+            await client.SendAsync(new SendRequest(mime), cancellationToken);
+        }
+        catch (SmtpCommandException ex) when (EmailErrors.IsPermanent(ex))
+        {
+            throw new EmailRejectedException(EmailErrors.Describe(ex), ex);
+        }
 
-        logger.LogInformation("E-mail '{Purpose}' enviado.", message.Purpose);
+        try
+        {
+            await client.DisconnectAsync(quit: true, cancellationToken);
+        }
+        catch (Exception ex)
+        {
+            // O servidor já aceitou o e-mail: tratar isto como falha faria ele ser enviado de novo.
+            logger.LogDebug("E-mail '{Purpose}' aceito, mas a conexão SMTP não foi encerrada normalmente ({Error}).",
+                message.Purpose, EmailErrors.Describe(ex));
+        }
     }
 }

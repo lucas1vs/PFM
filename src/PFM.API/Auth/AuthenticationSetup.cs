@@ -37,7 +37,7 @@ internal static class AuthenticationSetup
                     options.ExpireTimeSpan = TimeSpan.FromMinutes(5);
                 });
 
-                // "Confiar neste dispositivo": 30 dias. Invalidado pelo logout (troca do SecurityStamp).
+                // "Confiar neste dispositivo": 30 dias. Invalidado pelo logout e pela troca de senha (SecurityStamp novo).
                 cookies.TwoFactorRememberMeCookie?.Configure(options =>
                 {
                     ConfigureHostCookie(options, TrustedDeviceCookieName);
@@ -91,9 +91,11 @@ internal static class AuthenticationSetup
 
         services.AddOptions<ResendTimingOptions>()
             .Bind(configuration.GetSection(ResendTimingOptions.SectionName))
-            .Validate(options => options.ResendConfirmationMinimumMilliseconds >= 0 && options.RegisterMinimumMilliseconds >= 0,
-                $"'{ResendTimingOptions.SectionName}:ResendConfirmationMinimumMilliseconds' e " +
-                $"'{ResendTimingOptions.SectionName}:RegisterMinimumMilliseconds' não podem ser negativos.")
+            .Validate(options => options.ResendConfirmationMinimumMilliseconds >= 0 && options.RegisterMinimumMilliseconds >= 0
+                && options.ForgotPasswordMinimumMilliseconds >= 0,
+                $"'{ResendTimingOptions.SectionName}:ResendConfirmationMinimumMilliseconds', " +
+                $"'{ResendTimingOptions.SectionName}:RegisterMinimumMilliseconds' e " +
+                $"'{ResendTimingOptions.SectionName}:ForgotPasswordMinimumMilliseconds' não podem ser negativos.")
             .ValidateOnStart();
 
         return services;
@@ -177,18 +179,19 @@ internal static class AuthenticationSetup
 }
 
 /// <summary>
-/// Tempo mínimo de resposta de POST /confirm-email/resend ("Authentication:ResendConfirmationMinimumMilliseconds")
-/// e de POST /register ("Authentication:RegisterMinimumMilliseconds").
-/// Quando nenhum e-mail sai (inexistente, limitado), a resposta é imediata; quando sai, espera o SMTP: sem um piso igual,
-/// o tempo de resposta revelaria quais e-mails têm conta. Deve ficar acima do tempo normal de envio do SMTP.
+/// Tempo mínimo de resposta de POST /confirm-email/resend, /register e /password/forgot (seção "Authentication").
+/// Nenhum deles espera o SMTP, mas a conta existente ainda custa uma gravação a mais na Outbox: sem um piso igual, essa
+/// diferença poderia revelar quais e-mails têm conta. Deve ficar acima do tempo normal da requisição.
 /// </summary>
 public sealed class ResendTimingOptions
 {
     public const string SectionName = "Authentication";
 
-    public int ResendConfirmationMinimumMilliseconds { get; set; } = 3000;
+    public int ResendConfirmationMinimumMilliseconds { get; set; } = 1000;
 
-    public int RegisterMinimumMilliseconds { get; set; } = 3000;
+    public int RegisterMinimumMilliseconds { get; set; } = 1000;
+
+    public int ForgotPasswordMinimumMilliseconds { get; set; } = 1000;
 }
 
 /// <summary>Limites da seção "RateLimiting" do appsettings.</summary>
@@ -200,10 +203,10 @@ internal sealed class RateLimitingOptions
 
     public RateLimitRule Register { get; set; } = new();
 
-    /// <summary>Conferência de códigos (login e confirmação de e-mail).</summary>
+    /// <summary>Conferência de códigos (login e confirmação de e-mail), de token de recuperação e da senha atual na troca.</summary>
     public RateLimitRule Verify { get; set; } = new();
 
-    /// <summary>Reenvio de códigos (login e confirmação de e-mail).</summary>
+    /// <summary>Pedidos que enviam e-mail: reenvio de códigos (login e confirmação) e recuperação de senha.</summary>
     public RateLimitRule Resend { get; set; } = new();
 }
 

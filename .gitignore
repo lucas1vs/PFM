@@ -485,3 +485,9 @@ $RECYCLE.BIN/
 
 # Vim temporary swap files
 *.swp
+
+# Certificados e chaves do Data Protection (material privado: nunca no repositório)
+*.p12
+*.pem
+*.key
+key-*.xml
