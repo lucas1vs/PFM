@@ -67,7 +67,8 @@ public interface IAppDbContext
     /// <summary>
     /// Executa várias consultas como se fossem um instante só: nenhuma gravação de outra requisição aparece pela metade. Só
     /// para leitura (nada de <see cref="SaveChangesAsync"/> dentro), porque pode ser repetida. Bloqueia por um momento quem
-    /// grava nos mesmos dados: use só quando o resultado depende de várias consultas concordarem entre si.
+    /// grava nos mesmos dados: use só quando o resultado depende de várias consultas concordarem entre si. Uma chamada dentro
+    /// de outra faz parte do mesmo instante.
     /// </summary>
     Task<T> ReadConsistentlyAsync<T>(Func<CancellationToken, Task<T>> read, CancellationToken cancellationToken = default);
 

@@ -33,6 +33,14 @@ public sealed class BudgetService(
         return await ResponseAsync(budget, cancellationToken);
     }
 
+    /// <summary>Como <see cref="GetAsync"/>, mas <c>null</c> se o mês não tem orçamento.</summary>
+    public async Task<BudgetResponse?> GetOrDefaultAsync(string month, CancellationToken cancellationToken = default)
+    {
+        var reference = ReportMonths.ParseOrThrow(month);
+        var budget = await db.Budgets.AsNoTracking().SingleOrDefaultAsync(b => b.Month == reference, cancellationToken);
+        return budget is null ? null : await ResponseAsync(budget, cancellationToken);
+    }
+
     /// <summary>Todos os fechamentos do mês, do mais recente para o mais antigo, com o que cada um congelou.</summary>
     public async Task<IReadOnlyList<BudgetClosureResponse>> ClosuresAsync(string month, CancellationToken cancellationToken = default)
     {

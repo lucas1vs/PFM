@@ -4,6 +4,7 @@ using Microsoft.AspNetCore.Identity;
 using Microsoft.AspNetCore.Identity.EntityFrameworkCore;
 using Microsoft.Data.SqlClient;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.EntityFrameworkCore.Storage;
 using PFM.Application.Common;
 using PFM.Application.Common.Persistence;
 using PFM.Domain.Accounts;
@@ -121,9 +122,19 @@ public sealed class AppDbContext(DbContextOptions<AppDbContext> options, ICurren
     /// Se houver deadlock com uma gravação, o SQL Server desfaz a transação mais barata, em regra esta, que não gravou nada:
     /// a leitura recomeça do zero.
     /// </para>
+    /// <para>
+    /// Chamada dentro de outra, participa da transação dela, e quem recomeça é a de fora.
+    /// </para>
     /// </summary>
     public async Task<T> ReadConsistentlyAsync<T>(Func<CancellationToken, Task<T>> read, CancellationToken cancellationToken = default)
     {
+        if (Database.CurrentTransaction is { } current)
+        {
+            return current.GetDbTransaction().IsolationLevel == IsolationLevel.Serializable
+                ? await read(cancellationToken)
+                : throw new InvalidOperationException("Leitura consistente dentro de uma transação que não é Serializable.");
+        }
+
         for (var attempt = 1; ; attempt++)
         {
             try

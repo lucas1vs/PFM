@@ -1,6 +1,6 @@
 # PFM — Personal Finance Manager
 
-API REST para gestão de finanças pessoais: fontes financeiras (contas, carteiras), categorias, receitas, despesas, transferências, recorrências, cartões de crédito com faturas, parcelamentos fora do cartão, orçamento mensal, caixinhas e patrimônio líquido, com saldo calculado a partir do histórico e isolamento total dos dados de cada usuário.
+API REST para gestão de finanças pessoais: fontes financeiras (contas, carteiras), categorias, receitas, despesas, transferências, recorrências, cartões de crédito com faturas, parcelamentos fora do cartão, orçamento mensal, caixinhas, patrimônio líquido e um dashboard consolidado, com saldo calculado a partir do histórico e isolamento total dos dados de cada usuário.
 
 > 🚧 Em desenvolvimento. Este README é atualizado a cada etapa.
 
@@ -397,6 +397,37 @@ Quanto o usuário tem, quanto deve e a evolução mês a mês. Prefixo: `/api/v1
 - **Leitura consistente:** a situação de hoje, o registro e a correção leem todos os grupos numa transação `Serializable`, só de leitura e curta. Um pagamento gravado no meio entra inteiro ou não entra; quem grava nos mesmos dados espera a leitura terminar, e num deadlock a leitura recomeça (até 3 tentativas).
 - **No banco:** tabelas `NetWorthSnapshots` (uma linha por usuário e mês) e `NetWorthCorrections`. Checks garantem que os totais são a soma dos grupos, e o `SaveChanges` recusa alterar ou apagar o histórico. Desfazer a migration com algum registro para com erro, sem mudar nada.
 
+## Dashboard
+
+`GET /api/v1/dashboard/overview?year=2026&month=12` → `200`: tudo o que a tela inicial precisa, numa consulta só, só leitura. Exige login. `year` (2000 a 2099) e `month` vão juntos; sem os dois, o mês atual. Só um deles, ou fora do intervalo: `400`.
+
+A resposta tem duas partes, que não se misturam:
+
+| Parte | Seção | O que traz |
+|---|---|---|
+| `period`: o mês pedido | `month`, `isPartial` | o mês, e se ele ainda não terminou (a comparação é com um mês inteiro) |
+| | `summary` | `realized` (receitas, despesas e resultado), `pending` (previstos, à parte) e `previous` (o mês anterior e a variação, em reais e percentual) |
+| | `budget` | totais e, por categoria, limite, realizado, percentual, restante e `status`; `null` se o mês não tem orçamento |
+| `current`: hoje | `referenceDate` | hoje, no horário de Brasília |
+| | `availability` | `freeMoney`, `benefits` (VR, VA e VT), `sourcesTotal` (a soma dos dois) e `reserved` (caixinhas) |
+| | `commitments` | `cardInvoices`, `installments`, `recurringExpenses` e `recurringIncome`, com `totalPayable` e `totalReceivable` |
+| | `savingsBoxes` | total, quantidade de ativas e, por caixinha, saldo, meta e `isNearGoal` |
+| | `netWorth` | patrimônio, ativos, passivos e `latestEvolution` (o último mês registrado contra o registro anterior) |
+
+- **Pedir outro mês não muda `current`:** saldos, compromissos, caixinhas e patrimônio são sempre os de hoje.
+- **Nenhuma regra é refeita:** cada valor é o que a rota do módulo devolve (resumo mensal, orçamento, fontes, cartões, parcelamentos, caixinhas e patrimônio), e nenhum total é armazenado.
+- **Variação** com `percent: null` quando o valor de partida é zero ou negativo, como nos relatórios.
+- **Disponibilidade:** saldo negativo desconta do total do grupo. `reserved` não está em `sourcesTotal`: o depósito na caixinha já saiu da fonte. A soma dos dois é o que o patrimônio conta de fontes e caixinhas. Fonte arquivada só aparece se tem saldo.
+- **Compromissos:**
+  - Fatura: o que falta pagar em cada uma, vencida, fechada, aberta ou futura. As parcelas da compra não aparecem à parte.
+  - Parcela fora do cartão: as em aberto.
+  - Recorrência: as previstas já geradas (até hoje + 29 dias; a consulta não gera nada, quem gera é o `POST /recurrences/generate`). Ao encerrar uma recorrência, as previstas que o usuário escolheu manter continuam aqui.
+  - Ficam de fora o depósito recorrente em caixinha (é transferência) e o previsto avulso, que aparece em `summary.pending`.
+  - `total`, `count` e `overdueTotal` contam tudo; `items` traz todos os vencidos e os 10 próximos de cada grupo, com `origin`, `originId` e `itemId` para abrir o registro.
+- **Não some `commitments` com `summary.pending`:** a recorrência prevista do mês está nos dois, vista de dois jeitos.
+- **`isNearGoal`:** 80% da meta ou mais, sem ter chegado a ela.
+- **Leitura consistente:** tudo é lido numa transação `Serializable` curta, a mesma do patrimônio. Um pagamento gravado no meio aparece no saldo e nos compromissos, ou em nenhum dos dois. A quantidade de consultas é fixa, qualquer que seja o volume de dados.
+
 ## Requisitos pendentes (obrigatórios)
 
 - **Autenticação — próximos passos:** recuperação e troca de senha; MFA por app autenticador (opcional, além do código por e-mail); serviço de e-mail de produção; envio de e-mail em segundo plano (hoje o envio acontece durante a requisição, e o tempo de resposta pode variar); checagem de senha vazada (ex.: Have I Been Pwned, k-anonymity); Data Protection de produção (chaves em volume persistente e protegidas por certificado, ver "Publicação"); cache distribuído para o limite de reenvio se houver mais de uma instância.
@@ -465,4 +496,5 @@ Em Development nada disso é exigido; fora dele a API **não sobe** se faltar al
 - [x] Parcelamentos fora do cartão, orçamento mensal e relatórios de despesas
 - [x] Caixinhas e reservas, com depósito recorrente
 - [x] Patrimônio líquido, com registro mensal e correções
+- [x] Dashboard com a visão financeira consolidada
 - [x] CI com GitHub Actions

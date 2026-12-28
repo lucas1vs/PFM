@@ -37,6 +37,24 @@ public sealed class NetWorthService(
     public async Task<NetWorthSnapshotResponse> GetSnapshotAsync(string month, CancellationToken cancellationToken = default) =>
         await FindAsync(ReportMonths.ParseOrThrow(month), cancellationToken) ?? throw new NotFoundException(NotFoundMessage);
 
+    /// <summary>O último mês registrado contra o registro anterior a ele, com os valores em vigor; nulo se não há registro.</summary>
+    public async Task<NetWorthEvolution?> LatestEvolutionAsync(CancellationToken cancellationToken = default)
+    {
+        var months = await db.NetWorthSnapshots.AsNoTracking()
+            .OrderByDescending(s => s.Month).Select(s => s.Month).Take(2)
+            .ToListAsync(cancellationToken);
+        if (months.Count == 0)
+        {
+            return null;
+        }
+
+        var snapshots = await ListAsync(months[^1], months[0], cancellationToken);
+        var latest = snapshots[^1];
+        var previous = snapshots.Count > 1 ? snapshots[0] : null;
+        return new NetWorthEvolution(latest.Month, latest.Values.NetWorth, previous?.Month, previous?.Values.NetWorth,
+            previous is null ? null : ExpenseReportService.Change(previous.Values.NetWorth, latest.Values.NetWorth));
+    }
+
     /// <summary>
     /// Registra o patrimônio do fim do mês. Repetir é seguro: se o mês já tem registro, devolve o que existe, sem
     /// recalcular (<c>Created: false</c>).

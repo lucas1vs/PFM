@@ -198,6 +198,25 @@ public sealed class NetWorthPersistenceTests(SqlServerFixture database)
         Assert.Equal((2, "Banco novo", 1), (attempts, Assert.Single(names), categories));
     }
 
+    /// <summary>A de dentro usa a transação da de fora; numa transação que não garante a consistência, recusa.</summary>
+    [Fact]
+    public async Task LeituraConsistente_DentroDeOutra_ParticipaDela_EDeTransacaoMaisFraca_Recusa()
+    {
+        await using var context = database.CreateContext(await database.CreateUserAsync());
+
+        var (outer, inner) = await context.ReadConsistentlyAsync(async token =>
+        {
+            var transaction = context.Database.CurrentTransaction!.TransactionId;
+            return (transaction, await context.ReadConsistentlyAsync(
+                _ => Task.FromResult(context.Database.CurrentTransaction!.TransactionId), token));
+        });
+        Assert.Equal(outer, inner);
+        Assert.Null(context.Database.CurrentTransaction);
+
+        await using var weaker = await context.Database.BeginTransactionAsync();
+        await Assert.ThrowsAsync<InvalidOperationException>(() => context.ReadConsistentlyAsync(_ => Task.FromResult(0)));
+    }
+
     // ---------- Apoio ----------
 
     private static Task<int> TablesAsync(AppDbContext admin) =>

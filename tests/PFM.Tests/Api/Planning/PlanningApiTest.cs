@@ -6,6 +6,7 @@ using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
 using PFM.Application.Budgets;
 using PFM.Application.CreditCards;
+using PFM.Application.Dashboard;
 using PFM.Application.FinancialSources;
 using PFM.Application.InstallmentPlans;
 using PFM.Application.Recurrences;
@@ -36,6 +37,7 @@ public abstract class PlanningApiTest(SqlServerFixture database) : IAsyncLifetim
 
     private readonly SaveInterceptor _saves = new();
     private readonly QueryPause _queries = new();
+    private readonly CommandLog _commands = new();
     private AuthApiFactory _factory = null!;
 
     private protected TestClock Clock { get; } = new();
@@ -58,7 +60,8 @@ public abstract class PlanningApiTest(SqlServerFixture database) : IAsyncLifetim
             services.AddScoped(p => ActivatorUtilities.CreateInstance<CardPurchaseService>(p, clock));
             services.AddScoped(p => ActivatorUtilities.CreateInstance<CardInvoiceService>(p, clock));
             services.AddScoped(p => ActivatorUtilities.CreateInstance<NetWorthService>(p, clock));
-            services.ConfigureDbContext<AppDbContext>(options => options.AddInterceptors(_saves, _queries));
+            services.AddScoped(p => ActivatorUtilities.CreateInstance<DashboardService>(p, clock));
+            services.ConfigureDbContext<AppDbContext>(options => options.AddInterceptors(_saves, _queries, _commands));
         });
         Alice = await LoggedInSessionAsync();
         Bank = await CreateSourceAsync(Alice, "Banco");
@@ -128,6 +131,14 @@ public abstract class PlanningApiTest(SqlServerFixture database) : IAsyncLifetim
     /// até o teste liberar.
     /// </summary>
     protected (Task Paused, TaskCompletionSource Release) PauseAfterQuery(string text, int count) => _queries.PauseAfter(text, count);
+
+    /// <summary>Os comandos SQL que a API executou durante a ação.</summary>
+    protected async Task<IReadOnlyList<string>> CommandsOfAsync(Func<Task> action)
+    {
+        _commands.Clear();
+        await action();
+        return _commands.Texts;
+    }
 
     /// <summary>As duas requisições leem o banco antes de qualquer uma gravar: uma passa e a outra dá 409.</summary>
     protected async Task AssertOneWinsAsync(Func<Task<HttpResponseMessage>> first, Func<Task<HttpResponseMessage>> second)

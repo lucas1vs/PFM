@@ -77,3 +77,9 @@ public sealed record NetWorthSnapshotResponse(
 }
 
 public sealed record NetWorthCorrectionResponse(int Number, DateTimeOffset CorrectedAt, string? Reason, NetWorthValues Values);
+
+/// <summary>
+/// Do penúltimo para o último mês registrado, que podem não ser seguidos. Com um registro só, não há anterior nem variação.
+/// </summary>
+public sealed record NetWorthEvolution(
+    string Month, decimal NetWorth, string? PreviousMonth, decimal? PreviousNetWorth, ExpenseChange? Change);
