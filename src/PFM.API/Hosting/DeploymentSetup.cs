@@ -14,7 +14,8 @@ public static class DeploymentSetup
 {
     public const string KnownProxiesSection = "ForwardedHeaders:KnownProxies";
 
-    private static readonly HashSet<string> PrivilegedLogins = new(StringComparer.OrdinalIgnoreCase) { "sa", "pfm_migrator" };
+    /// <summary>Único login aceito fora de Development (ver scripts/sql/create-app-logins.sql).</summary>
+    public const string ApplicationLogin = "pfm_app";
 
     public static IServiceCollection AddDeploymentSettings(
         this IServiceCollection services, IConfiguration configuration, IHostEnvironment environment)
@@ -41,8 +42,8 @@ public static class DeploymentSetup
     }
 
     /// <summary>
-    /// Fora de Development, a API não sobe com um login que pode mais do que ler e gravar dados: o administrador do servidor
-    /// (<c>sa</c>) e o login das migrations. O esperado é o <c>pfm_app</c> (ver scripts/sql/create-app-logins.sql).
+    /// Fora de Development, a API só sobe com o login <see cref="ApplicationLogin"/>. O nome não prova que ele tem só as
+    /// permissões mínimas: quem garante isso é o script que cria o login. As mensagens não repetem nada da connection string.
     /// </summary>
     public static void EnsureDatabaseLoginIsRestricted(string? connectionString, IHostEnvironment environment)
     {
@@ -51,11 +52,26 @@ public static class DeploymentSetup
             return;
         }
 
-        var login = new SqlConnectionStringBuilder(connectionString).UserID.Trim();
-        if (PrivilegedLogins.Contains(login))
+        SqlConnectionStringBuilder settings;
+        try
+        {
+            settings = new SqlConnectionStringBuilder(connectionString);
+        }
+        catch (Exception ex) when (ex is ArgumentException or FormatException)
+        {
+            // Sem a exceção original: uma senha com ';' fora de aspas é lida como outra opção, e o erro mostraria um pedaço dela.
+            throw new InvalidOperationException(
+                $"A connection string '{DependencyInjection.ConnectionStringName}' é inválida. Senha com ';' ou aspas precisa vir entre aspas.");
+        }
+
+        // Com autenticação do Windows ou do Entra ID, o User Id não é o login SQL que vai abrir a conexão.
+        var usesSqlLogin = !settings.IntegratedSecurity
+            && settings.Authentication is (SqlAuthenticationMethod.NotSpecified or SqlAuthenticationMethod.SqlPassword);
+        if (!usesSqlLogin || !string.Equals(settings.UserID, ApplicationLogin, StringComparison.OrdinalIgnoreCase))
         {
             throw new InvalidOperationException(
-                $"Em '{environment.EnvironmentName}', a API não pode usar o login '{login}'. Use o 'pfm_app', que só lê e grava dados.");
+                $"Em '{environment.EnvironmentName}', a API só aceita o login SQL '{ApplicationLogin}', que só lê e grava dados. " +
+                $"Ajuste a connection string '{DependencyInjection.ConnectionStringName}'.");
         }
     }
 

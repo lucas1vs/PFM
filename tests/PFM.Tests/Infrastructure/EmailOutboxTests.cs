@@ -17,7 +17,7 @@ namespace PFM.Tests.Infrastructure;
 
 /// <summary>
 /// Outbox de e-mails com SQL Server real (Testcontainers): gravação atômica, envio, novas tentativas, recuperação,
-/// concorrência e retenção. O banco é compartilhado, então cada teste confere só as mensagens do próprio usuário.
+/// concorrência e retenção. A validade dos pedidos de recuperação de senha está em <see cref="PasswordResetOutboxTests"/>. O banco é compartilhado, então cada teste confere só as mensagens do próprio usuário.
 /// </summary>
 [Collection(SqlServerCollection.Name)]
 public sealed class EmailOutboxTests(SqlServerFixture database) : IDisposable
@@ -64,7 +64,7 @@ public sealed class EmailOutboxTests(SqlServerFixture database) : IDisposable
         var columns = context.Model.FindEntityType(typeof(EmailOutboxMessage))!.GetProperties().Select(p => p.Name).Order(StringComparer.Ordinal);
 
         // Uma coluna nova precisa ser avaliada: segredo não pode ficar em repouso.
-        Assert.Equal(["Attempts", "CreatedAt", "ExpiresAt", "Id", "LastError", "NextAttemptAt", "ProcessedAt", "Purpose", "Recipient", "Status", "UserId", "Version"], columns);
+        Assert.Equal(["Attempts", "CreatedAt", "ExpiresAt", "Id", "LastError", "NextAttemptAt", "ProcessedAt", "Purpose", "Recipient", "SecurityVersion", "Status", "UserId", "Version"], columns);
     }
 
     [Fact]
@@ -474,27 +474,27 @@ public sealed class EmailOutboxTests(SqlServerFixture database) : IDisposable
         command.Parameters.AddWithValue("@id", userId);
         return (string)(await command.ExecuteScalarAsync())!;
     }
+}
 
-    /// <summary>Relógio que só anda quando o teste manda. Começa um pouco à frente, para o que a API acabou de gravar já estar na vez.</summary>
-    private sealed class ManualClock : TimeProvider
+/// <summary>Relógio que só anda quando o teste manda. Começa um pouco à frente, para o que a API acabou de gravar já estar na vez.</summary>
+internal sealed class ManualClock : TimeProvider
+{
+    public DateTimeOffset Now { get; set; } = DateTimeOffset.UtcNow.AddSeconds(20);
+
+    public override DateTimeOffset GetUtcNow() => Now;
+}
+
+/// <summary>Simula o banco fora do ar só na gravação do "enviado".</summary>
+internal sealed class SaveFaults : SaveChangesInterceptor
+{
+    public int FailSent;
+
+    public override ValueTask<InterceptionResult<int>> SavingChangesAsync(
+        DbContextEventData eventData, InterceptionResult<int> result, CancellationToken cancellationToken = default)
     {
-        public DateTimeOffset Now { get; set; } = DateTimeOffset.UtcNow.AddSeconds(20);
-
-        public override DateTimeOffset GetUtcNow() => Now;
-    }
-
-    /// <summary>Simula o banco fora do ar só na gravação do "enviado".</summary>
-    private sealed class SaveFaults : SaveChangesInterceptor
-    {
-        public int FailSent;
-
-        public override ValueTask<InterceptionResult<int>> SavingChangesAsync(
-            DbContextEventData eventData, InterceptionResult<int> result, CancellationToken cancellationToken = default)
-        {
-            var marksSent = eventData.Context!.ChangeTracker.Entries<EmailOutboxMessage>().Any(e => e.Entity.Status == EmailOutboxStatus.Sent);
-            return marksSent && Interlocked.Decrement(ref FailSent) >= 0
-                ? throw new DbUpdateException("banco fora do ar")
-                : ValueTask.FromResult(result);
-        }
+        var marksSent = eventData.Context!.ChangeTracker.Entries<EmailOutboxMessage>().Any(e => e.Entity.Status == EmailOutboxStatus.Sent);
+        return marksSent && Interlocked.Decrement(ref FailSent) >= 0
+            ? throw new DbUpdateException("banco fora do ar")
+            : ValueTask.FromResult(result);
     }
 }

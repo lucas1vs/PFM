@@ -105,6 +105,7 @@ Cookie de sessão com ASP.NET Core Identity, pensado para o front web no mesmo d
 1. `password/forgot` responde sempre igual. Só uma conta com e-mail **confirmado** recebe o e-mail; a pendente usa o reenvio da confirmação.
 2. O e-mail traz um token longo do Identity, protegido pelo Data Protection, que vale por 30 minutos a partir do envio. Ainda não há front, então ele vem para copiar e colar; o link entra junto com o front.
 3. `password/reset` grava a senha nova, confere a política e as senhas vazadas, e zera o bloqueio por tentativas. O token é ligado ao `SecurityStamp`, que muda junto com a senha: por isso só funciona **uma vez**, e qualquer outro token pendente da conta também cai. Duas requisições ao mesmo tempo com o mesmo token: só uma troca a senha.
+4. O pedido só vale para o estado de segurança em que a conta estava quando ele foi feito. Se a senha mudar (ou houver logout) antes do envio ou de uma nova tentativa, a mensagem é descartada, e nenhum token novo é gerado. Se a mudança acontecer durante o envio, o token entregue já sai inválido.
 
 **Troca** (logado): exige a senha atual. Errar a senha atual conta para o bloqueio, como no login, e a senha nova precisa ser diferente.
 
@@ -128,9 +129,9 @@ A senha nova (cadastro, recuperação e troca) é conferida no [Have I Been Pwne
 
 Nenhuma requisição espera o SMTP. A mensagem é gravada na tabela `EmailOutbox` no **mesmo `SaveChanges`** da operação (não existe usuário cadastrado sem o e-mail registrado, nem o contrário), e um `BackgroundService` envia.
 
-- **O que fica gravado:** destinatário, tipo do e-mail e situação. **Código e token nunca são gravados**: são gerados na hora do envio.
+- **O que fica gravado:** destinatário, tipo do e-mail e situação; na recuperação de senha, também o SHA-256 do `SecurityStamp` no momento do pedido (`SecurityVersion`), para reconhecer se a conta mudou. **Código e token nunca são gravados**: são gerados na hora do envio.
 - **Estados:** `Pending` (esperando) → `Processing` (um worker reservou) → `Sent` ou `Failed` (finais). Falha temporária volta para `Pending`.
-- **Novas tentativas:** até 8, com espera que dobra de 30 s até 30 min. Recusa definitiva do servidor (ex.: endereço inexistente) vai direto para `Failed`. E-mail que perdeu a utilidade também: o código de login vence em 5 minutos, e o de recuperação, em 30.
+- **Novas tentativas:** até 8, com espera que dobra de 30 s até 30 min. Recusa definitiva do servidor (ex.: endereço inexistente) vai direto para `Failed`. E-mail que perdeu a utilidade também: o código de login vence em 5 minutos, e o de recuperação, em 30 ou assim que o `SecurityStamp` mudar (`LastError` = `NotApplicable`).
 - **Queda no meio do envio:** a reserva vale por 5 minutos. Se o processo cair, a mensagem volta a ser enviada quando o prazo acaba, sem ação manual.
 - **Concorrência:** a reserva é conferida por `rowversion`. Se dois workers disputarem a mesma mensagem, o banco só aceita um.
 - **Retenção:** `Sent` e `Failed` são apagadas 7 dias depois de finalizadas; pendentes, nunca. Apagar o usuário apaga as mensagens dele.
@@ -505,7 +506,7 @@ Em Development nada disso é exigido; fora dele a API **não sobe** se faltar al
 
 | Configuração | Exemplo (variável de ambiente) | Observação |
 |---|---|---|
-| `ConnectionStrings:DefaultConnection` | `ConnectionStrings__DefaultConnection` | **obrigatória**, com o login `pfm_app`; `sa` e `pfm_migrator` são recusados |
+| `ConnectionStrings:DefaultConnection` | `ConnectionStrings__DefaultConnection` | **obrigatória**, só com o login SQL `pfm_app`; qualquer outro, a autenticação do Windows e a do Entra ID são recusados. A API confere o nome, não as permissões: quem as limita é o script de logins |
 | `Logging:EmailHashKey` | `Logging__EmailHashKey` | **obrigatória**; chave aleatória, mínimo 32 caracteres, diferente da de desenvolvimento |
 | `Email:From`, `Email:Smtp:Host` | `Email__From`, `Email__Smtp__Host` | **obrigatórias**; o remetente precisa ser um endereço válido |
 | `Email:Smtp:*` | `Email__Smtp__Port`, `Email__Smtp__Security`, `Email__Smtp__Username`, `Email__Smtp__Password` | conforme o provedor; `Security` precisa ser `StartTls` ou `SslOnConnect`; opções que aceitam seguir sem TLS são recusadas |
@@ -587,7 +588,7 @@ sqlcmd -S <servidor> -U pfm_migrator -d PFM -C -b -I -i migrations.sql
 ### Deploy e reinício
 
 1. Faça backup do banco.
-2. Aplique as migrations. A `AddEmailOutbox` só **cria** a tabela `EmailOutbox`: não altera nem apaga dados, e a versão anterior da API continua funcionando com ela.
+2. Aplique as migrations. A `AddEmailOutbox` só **cria** a tabela `EmailOutbox`, e a `AddEmailOutboxSecurityVersion` acrescenta uma coluna opcional a ela: nenhuma altera ou apaga dados, e a versão anterior da API continua funcionando com ela.
 3. Pare a versão antiga e suba a nova, com as variáveis acima e os mesmos volume de chaves e certificado.
 4. Confira o log de início. Se faltar algo obrigatório, a API não sobe e a mensagem diz qual configuração corrigir.
 

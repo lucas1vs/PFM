@@ -9,6 +9,7 @@ using Microsoft.AspNetCore.HttpOverrides;
 using Microsoft.AspNetCore.Mvc.Testing;
 using Microsoft.AspNetCore.Routing;
 using Microsoft.AspNetCore.TestHost;
+using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.FileProviders;
 using Microsoft.Extensions.Hosting;
@@ -80,27 +81,79 @@ public sealed class DeploymentSetupTests
     // ---------- Login do banco ----------
 
     [Theory]
-    [InlineData("sa")]
-    [InlineData("SA")]
-    [InlineData("pfm_migrator")]
-    public void LoginPrivilegiado_ForaDeDevelopment_NaoSobe(string login)
+    [InlineData("pfm_app")]
+    [InlineData("PFM_APP")]
+    public void LoginDaAplicacao_ForaDeDevelopment_EhAceito(string login)
     {
-        var connectionString = $"Server=db;Database=PFM;User Id={login};Password=segredo-do-banco";
+        foreach (var environment in new[] { Environments.Production, Environments.Staging })
+        {
+            DeploymentSetup.EnsureDatabaseLoginIsRestricted(
+                $"Server=db;Database=PFM;User Id={login};Password=x", new FakeEnvironment(environment));
+        }
+    }
 
-        var ex = Assert.Throws<InvalidOperationException>(() =>
-            DeploymentSetup.EnsureDatabaseLoginIsRestricted(connectionString, new FakeEnvironment(Environments.Production)));
+    [Theory]
+    [InlineData("User Id=sa")]
+    [InlineData("User Id=SA")]
+    [InlineData("User Id=pfm_migrator")]
+    [InlineData("User Id=dbo")]
+    [InlineData("User Id=outro_admin")]
+    [InlineData("User Id=pfm_app2")]
+    [InlineData("User Id='pfm_app '")]
+    [InlineData("User Id=")]
+    [InlineData("Application Name=PFM")] // sem login
+    [InlineData("User Id=pfm_app;Integrated Security=true")] // entraria com a conta do Windows, não com o pfm_app
+    [InlineData("User Id=pfm_app;Authentication=Active Directory Password")]
+    public void OutroLogin_ForaDeDevelopment_NaoSobe_ENaoRevelaAConexao(string credentials)
+    {
+        var connectionString = $"Server=servidor-interno;Database=PFM;{credentials};Password=segredo-do-banco";
 
-        Assert.Contains("pfm_app", ex.Message);
-        Assert.DoesNotContain("segredo-do-banco", ex.Message);
+        foreach (var environment in new[] { Environments.Production, Environments.Staging })
+        {
+            var ex = Assert.Throws<InvalidOperationException>(() =>
+                DeploymentSetup.EnsureDatabaseLoginIsRestricted(connectionString, new FakeEnvironment(environment)));
+
+            Assert.Contains("pfm_app", ex.Message);
+            AssertRevealsNothing(ex, "segredo-do-banco", "servidor-interno", "outro_admin");
+        }
+
+        // Em Development, a configuração local continua livre.
         DeploymentSetup.EnsureDatabaseLoginIsRestricted(connectionString, new FakeEnvironment(Environments.Development));
     }
 
     [Fact]
-    public void LoginDaAplicacao_EmProducao_EhAceito()
+    public void ConnectionStringMalFormada_NaoRevelaPedacoDaSenha()
     {
-        DeploymentSetup.EnsureDatabaseLoginIsRestricted(
-            "Server=db;Database=PFM;User Id=pfm_app;Password=x", new FakeEnvironment(Environments.Production));
+        // Sem aspas, o que vem depois do ';' é lido como o nome de uma opção, e o SqlClient o repete no erro.
+        const string connectionString = "Server=servidor-interno;User Id=pfm_app;Password=abc;resto-da-senha=1";
+
+        var ex = Assert.Throws<InvalidOperationException>(() =>
+            DeploymentSetup.EnsureDatabaseLoginIsRestricted(connectionString, new FakeEnvironment(Environments.Production)));
+
+        AssertRevealsNothing(ex, "resto-da-senha", "servidor-interno");
     }
+
+    [Fact]
+    public void ConfiguracaoDeProducao_ComOutroLogin_NaoInicia()
+    {
+        using var folder = new DataProtectionFolder();
+        var settings = folder.Settings(folder.CreateCertificate());
+        settings["AllowedHosts"] = "api.pfm.test";
+
+        settings["ConnectionStrings:DefaultConnection"] = "Server=db;Database=PFM;User Id=outro_admin;Password=x";
+        var ex = Assert.Throws<InvalidOperationException>(Configure);
+        Assert.Contains("pfm_app", ex.Message);
+
+        settings["ConnectionStrings:DefaultConnection"] = "Server=db;Database=PFM;User Id=pfm_app;Password=x";
+        Configure();
+
+        void Configure() => new ServiceCollection().AddDeploymentSettings(
+            new ConfigurationBuilder().AddInMemoryCollection(settings).Build(), new FakeEnvironment(Environments.Production));
+    }
+
+    /// <summary>ToString inclui as exceções internas, que também iriam para o log.</summary>
+    private static void AssertRevealsNothing(Exception exception, params string[] secrets) =>
+        Assert.All(secrets, secret => Assert.DoesNotContain(secret, exception.ToString(), StringComparison.OrdinalIgnoreCase));
 
     // ---------- Headers e rotas anônimas ----------
 

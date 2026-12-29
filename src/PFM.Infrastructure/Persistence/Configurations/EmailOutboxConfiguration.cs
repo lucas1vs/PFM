@@ -20,6 +20,7 @@ internal sealed class EmailOutboxConfiguration : IEntityTypeConfiguration<EmailO
         builder.Property(message => message.Purpose).IsRequired().HasMaxLength(EmailOutboxMessage.PurposeMaxLength);
         builder.Property(message => message.Status).IsRequired().HasConversion<string>().HasMaxLength(20);
         builder.Property(message => message.LastError).HasMaxLength(EmailOutboxMessage.LastErrorMaxLength);
+        builder.Property(message => message.SecurityVersion).HasMaxLength(AccountSecurityVersion.Length);
         builder.Property<byte[]>("Version").IsRowVersion();
 
         // Usuário apagado: as mensagens dele (que têm o e-mail) vão junto.

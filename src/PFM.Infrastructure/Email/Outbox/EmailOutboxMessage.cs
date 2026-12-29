@@ -1,3 +1,5 @@
+using PFM.Infrastructure.Identity;
+
 namespace PFM.Infrastructure.Email.Outbox;
 
 /// <summary>Situação de uma mensagem da Outbox. <see cref="Sent"/> e <see cref="Failed"/> são finais.</summary>
@@ -47,6 +49,12 @@ internal sealed class EmailOutboxMessage
     public DateTimeOffset CreatedAt { get; private set; }
 
     /// <summary>
+    /// Estado de segurança da conta no pedido (<see cref="AccountSecurityVersion"/>). Só na recuperação de senha: se a conta
+    /// mudou desde então, a mensagem é descartada em vez de gerar um token novo.
+    /// </summary>
+    public string? SecurityVersion { get; private set; }
+
+    /// <summary>
     /// Quando a mensagem pode ser pega. Em <see cref="EmailOutboxStatus.Processing"/>, é o fim do prazo do worker
     /// que a pegou: depois disso, outro pode assumir.
     /// </summary>
@@ -61,7 +69,8 @@ internal sealed class EmailOutboxMessage
     /// <summary>Tipo do último erro, sem o texto do servidor (que pode trazer o endereço).</summary>
     public string? LastError { get; private set; }
 
-    public static EmailOutboxMessage Create(Guid userId, string recipient, string purpose, DateTimeOffset now, TimeSpan? validity) => new()
+    public static EmailOutboxMessage Create(
+        Guid userId, string recipient, string purpose, DateTimeOffset now, TimeSpan? validity, string? securityVersion = null) => new()
     {
         Id = Guid.NewGuid(),
         UserId = userId,
@@ -71,6 +80,7 @@ internal sealed class EmailOutboxMessage
         CreatedAt = now,
         NextAttemptAt = now,
         ExpiresAt = now + validity,
+        SecurityVersion = securityVersion,
     };
 
     public bool IsDue(DateTimeOffset now) =>

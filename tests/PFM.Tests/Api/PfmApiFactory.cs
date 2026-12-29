@@ -15,7 +15,7 @@ namespace PFM.Tests.Api;
 public sealed class PfmApiFactory : WebApplicationFactory<Program>
 {
     public const string FakeConnectionString =
-        "Server=localhost,1;Database=PFM_Tests_Fake;User Id=fake;Password=fake;TrustServerCertificate=True";
+        "Server=localhost,1;Database=PFM_Tests_Fake;User Id=pfm_app;Password=fake;TrustServerCertificate=True";
 
     /// <summary>Chave fictícia do hash de e-mails nos logs (só para testes).</summary>
     public const string TestEmailHashKey = "chave-de-teste-do-hash-de-email-0123456789";

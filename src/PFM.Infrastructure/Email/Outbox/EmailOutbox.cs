@@ -17,7 +17,8 @@ internal sealed class EmailOutbox(AppDbContext dbContext, TimeProvider timeProvi
     public EmailOutboxMessage Add(AppUser user, string purpose)
     {
         var message = EmailOutboxMessage.Create(
-            user.Id, user.Email!, purpose, timeProvider.GetUtcNow(), AuthEmails.ValidityOf(purpose));
+            user.Id, user.Email!, purpose, timeProvider.GetUtcNow(), AuthEmails.ValidityOf(purpose),
+            purpose == AuthEmails.PasswordResetPurpose ? AccountSecurityVersion.Of(user) : null);
         dbContext.EmailOutbox.Add(message);
         return message;
     }

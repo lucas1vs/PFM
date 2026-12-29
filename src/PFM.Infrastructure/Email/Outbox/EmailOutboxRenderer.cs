@@ -10,7 +10,7 @@ namespace PFM.Infrastructure.Email.Outbox;
 /// </summary>
 internal sealed class EmailOutboxRenderer(AppUserManager userManager)
 {
-    /// <summary><c>null</c>: o usuário não existe mais, mudou de e-mail ou o tipo é desconhecido.</summary>
+    /// <summary><c>null</c>: o usuário não existe mais, mudou de e-mail, a recuperação de senha perdeu a validade ou o tipo é desconhecido.</summary>
     public async Task<EmailMessage?> RenderAsync(EmailOutboxMessage message)
     {
         var user = await userManager.FindByIdAsync(message.UserId.ToString());
@@ -27,8 +27,7 @@ internal sealed class EmailOutboxRenderer(AppUserManager userManager)
                 AuthEmails.Confirmation(to, name, await userManager.GenerateEmailConfirmationTokenAsync(user)),
             AuthEmails.LoginCodePurpose =>
                 AuthEmails.LoginCode(to, name, await userManager.GenerateTwoFactorTokenAsync(user, TokenOptions.DefaultEmailProvider)),
-            AuthEmails.PasswordResetPurpose =>
-                AuthEmails.PasswordReset(to, name, await userManager.GeneratePasswordResetTokenAsync(user)),
+            AuthEmails.PasswordResetPurpose => await RenderPasswordResetAsync(user, message),
             AuthEmails.PasswordChangedPurpose => AuthEmails.PasswordChanged(to, name),
             AuthEmails.RegistrationAttemptPurpose => AuthEmails.RegistrationAttempt(to, name),
             _ => null,
@@ -37,4 +36,14 @@ internal sealed class EmailOutboxRenderer(AppUserManager userManager)
         // Mesmo Message-ID em todas as tentativas: muitos provedores descartam a cópia se o e-mail for enviado duas vezes.
         return email is null ? null : email with { MessageId = message.Id.ToString("N") };
     }
+
+    /// <summary>
+    /// Só gera o token se a conta continua no estado de segurança em que estava no pedido. A conferência e o token usam o
+    /// MESMO objeto em memória, e o Identity grava o SecurityStamp dele dentro do token: se a senha mudar logo depois da
+    /// conferência, ou durante o envio, o token sai com o stamp antigo e é recusado. Por isso o usuário não é recarregado aqui.
+    /// </summary>
+    private async Task<EmailMessage?> RenderPasswordResetAsync(AppUser user, EmailOutboxMessage message) =>
+        AccountSecurityVersion.Matches(user, message.SecurityVersion)
+            ? AuthEmails.PasswordReset(message.Recipient, user.DisplayName, await userManager.GeneratePasswordResetTokenAsync(user))
+            : null;
 }
