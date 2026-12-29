@@ -2,6 +2,7 @@
 # em todo pull request e em todo push na main.
 # Os runners ubuntu do GitHub já têm Docker, então o Testcontainers sobe o SQL Server e o Mailpit
 # de verdade, como no PC de desenvolvimento. Nenhum segredo é necessário: os testes usam valores fictícios.
+# O frontend tem um job próprio, em paralelo: a falha de um não esconde o resultado do outro.
 name: CI
 
 on:
@@ -62,4 +63,59 @@ jobs:
           name: resultados-dos-testes
           path: TestResults/**/*.trx
           if-no-files-found: warn
+          retention-days: 14
+
+  frontend:
+    name: Frontend
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+
+    defaults:
+      run:
+        working-directory: frontend
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - name: Instalar Node
+        uses: actions/setup-node@v7
+        with:
+          node-version-file: frontend/.node-version
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+
+      - name: Instalar dependências (versões exatas do package-lock)
+        run: npm ci
+
+      - name: Dependências com vulnerabilidade conhecida
+        run: npm audit
+
+      - name: Lint
+        run: npm run lint
+
+      - name: Tipos
+        run: npm run typecheck
+
+      - name: Testes unitários e de componentes
+        run: npm test
+
+      - name: Build de produção
+        run: npm run build
+
+      - name: Instalar o Chromium do Playwright
+        run: npx playwright install --with-deps chromium
+
+      - name: Testes E2E
+        run: npm run test:e2e
+
+      - name: Publicar relatório dos testes E2E
+        if: failure()
+        uses: actions/upload-artifact@v7
+        with:
+          name: relatorio-e2e
+          path: frontend/playwright-report
+          if-no-files-found: ignore
           retention-days: 14

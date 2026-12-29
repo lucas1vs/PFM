@@ -1,0 +1,11 @@
+node_modules/
+dist/
+coverage/
+playwright-report/
+test-results/
+*.tsbuildinfo
+
+# Configuração local; o exemplo versionado é o .env.example
+.env
+.env.*
+!.env.example
