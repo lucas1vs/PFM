@@ -1,0 +1,84 @@
+/*
+ * Liga os tokens às classes do Tailwind. "--color-*: initial" apaga a paleta padrão do Tailwind:
+ * bg-red-500, por exemplo, não existe neste projeto.
+ */
+@theme inline {
+  --font-*: initial;
+  --font-sans: 'Inter Variable', ui-sans-serif, system-ui, sans-serif;
+
+  /* Escala tipográfica */
+  --text-*: initial;
+  --text-xs: 0.75rem; /* 12px: auxiliar */
+  --text-xs--line-height: 1rem;
+  --text-sm: 0.875rem; /* 14px: secundário e labels */
+  --text-sm--line-height: 1.25rem;
+  --text-base: 1rem; /* 16px: padrão */
+  --text-base--line-height: 1.5rem;
+  --text-lg: 1.25rem; /* 20px: subtítulos */
+  --text-lg--line-height: 1.75rem;
+  --text-xl: 1.75rem; /* 28px: títulos */
+  --text-xl--line-height: 2.25rem;
+  --text-2xl: 2rem; /* 32px: indicadores de destaque */
+  --text-2xl--line-height: 2.5rem;
+
+  /* Cores do PFM */
+  --color-*: initial;
+  --color-transparent: transparent;
+  --color-current: currentColor;
+  --color-background: var(--pfm-background);
+  --color-surface: var(--pfm-surface);
+  --color-surface-elevated: var(--pfm-surface-elevated);
+  --color-surface-hover: var(--pfm-surface-hover);
+  --color-border: var(--pfm-border);
+  --color-border-control: var(--pfm-border-control);
+  --color-primary: var(--pfm-primary);
+  --color-primary-hover: var(--pfm-primary-hover);
+  --color-primary-solid: var(--pfm-primary-solid);
+  --color-primary-solid-hover: var(--pfm-primary-solid-hover);
+  --color-primary-foreground: var(--pfm-text-on-primary);
+  --color-foreground: var(--pfm-text-primary);
+  --color-foreground-secondary: var(--pfm-text-secondary);
+  --color-foreground-muted: var(--pfm-text-muted);
+  --color-foreground-disabled: var(--pfm-text-disabled);
+  --color-success: var(--pfm-success);
+  --color-error: var(--pfm-error);
+  --color-warning: var(--pfm-warning);
+  --color-info: var(--pfm-info);
+  --color-income: var(--pfm-income);
+  --color-expense: var(--pfm-expense);
+  --color-overlay: var(--pfm-overlay);
+
+  /*
+   * Nomes que o shadcn/ui usa. Existem para um componente novo ("npx shadcn add ...") já chegar com as
+   * cores do PFM. No nosso código, prefira os nomes acima.
+   */
+  --color-card: var(--pfm-surface);
+  --color-card-foreground: var(--pfm-text-primary);
+  --color-popover: var(--pfm-surface-elevated);
+  --color-popover-foreground: var(--pfm-text-primary);
+  --color-secondary: var(--pfm-surface-elevated);
+  --color-secondary-foreground: var(--pfm-text-primary);
+  --color-muted: var(--pfm-surface-elevated);
+  --color-muted-foreground: var(--pfm-text-secondary);
+  --color-accent: var(--pfm-surface-hover);
+  --color-accent-foreground: var(--pfm-text-primary);
+  --color-destructive: var(--pfm-error);
+  --color-input: var(--pfm-border-control);
+  --color-ring: var(--pfm-primary);
+
+  --radius-*: initial;
+  --radius-sm: var(--pfm-radius-small);
+  --radius-md: var(--pfm-radius-button);
+  --radius-lg: var(--pfm-radius-card);
+  --radius-xl: var(--pfm-radius-card);
+
+  --shadow-*: initial;
+  --shadow-overlay: var(--pfm-shadow-overlay);
+
+  /* Medidas: w-sidebar, h-header, h-control, max-w-content... */
+  --spacing-sidebar: var(--pfm-sidebar-width);
+  --spacing-header: var(--pfm-header-height);
+  --spacing-control: var(--pfm-control-height);
+  --spacing-control-sm: var(--pfm-control-height-small);
+  --container-content: var(--pfm-content-max-width);
+}

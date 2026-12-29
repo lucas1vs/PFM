@@ -12,6 +12,7 @@ API REST para gestão de finanças pessoais: fontes financeiras (contas, carteir
 - ASP.NET Core Identity (autenticação)
 - FluentValidation, Serilog, OpenAPI + Scalar + Swagger UI
 - xUnit, Testcontainers, WebApplicationFactory
+- Frontend: React, TypeScript, Vite, Tailwind CSS e shadcn/ui ([README do frontend](frontend/README.md))
 
 ## Arquitetura
 
@@ -25,6 +26,7 @@ src/
   PFM.API/             Controllers, autenticação, tratamento de erros
 tests/
   PFM.Tests/           Testes de domínio, aplicação e API
+frontend/              Aplicação web (React), servida na mesma origem da API
 ```
 
 ## Decisões principais
@@ -495,6 +497,7 @@ Pré-requisitos: .NET 11 SDK, Docker Desktop.
    `dotnet ef database update --project src/PFM.Infrastructure --startup-project src/PFM.API`
 5. Rode a API: `dotnet run --project src/PFM.API --launch-profile https`
    Em Development: Scalar em `/scalar/v1`, Swagger UI em `/swagger`, documento OpenAPI em `/openapi/v1.json`.
+6. Rode o frontend (opcional, com a API no ar): `cd frontend`, `npm ci` e `npm run dev`, em http://localhost:5173. Detalhes no [README do frontend](frontend/README.md).
 
 Para rodar também em desenvolvimento com o login restrito, crie os logins (ver "Banco de dados") e troque o `sa` pelo `pfm_app` na connection string dos User Secrets; as migrations passam a usar o `pfm_migrator`.
 
@@ -519,6 +522,7 @@ Em Development nada disso é exigido; fora dele a API **não sobe** se faltar al
 
 Opcionais, com padrão no `appsettings.json`: `Email:Outbox:*`, `Authentication:*` e `RateLimiting:*`.
 
+- **Frontend:** os arquivos do `npm run build` são servidos no mesmo domínio da API, com `/api` encaminhado para ela. Regras de rota e headers no [README do frontend](frontend/README.md#produção).
 - **Proxy reverso:** com `ForwardedHeaders:KnownProxies` configurado, o primeiro middleware passa a usar o `X-Forwarded-For` e o `X-Forwarded-Proto` **só quando a conexão vem de um desses IPs**, e só o último salto (`ForwardLimit = 1`). Assim o limite por IP enxerga o cliente real. Sem a configuração, os headers são ignorados (todos os clientes atrás do proxy dividiriam o mesmo limite). Nunca coloque ali um IP que não seja do seu proxy: quem estiver nele pode escolher o próprio IP.
 - **SMTP:** use o provedor de e-mail com TLS (`StartTls`, geralmente na porta 587, ou `SslOnConnect`, na 465) e uma credencial só para o PFM. O domínio do remetente precisa de SPF e DKIM configurados no provedor, senão os códigos caem no spam. SMTP fora do ar não derruba a API nem o cadastro: as mensagens esperam na Outbox.
 
@@ -623,3 +627,5 @@ Ao reiniciar: sessões, dispositivos confiáveis e e-mails pendentes são mantid
 - [x] Dashboard com a visão financeira consolidada
 - [x] CI com GitHub Actions
 - [x] Recuperação e troca de senha, Outbox de e-mails e preparação para produção
+- [x] Fundação do frontend: Design System, layout e comunicação com a API
+- [ ] Telas do frontend: login, movimentações, planejamento e dashboard

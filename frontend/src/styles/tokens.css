@@ -1,0 +1,60 @@
+/*
+ * Tokens do Design System do PFM: a ÚNICA fonte de cores, raios e medidas do frontend.
+ * Os componentes não usam estes nomes direto: usam as classes do Tailwind geradas em theme.css
+ * (bg-surface, text-foreground-secondary, h-control...).
+ */
+:root {
+  color-scheme: dark;
+
+  /* Superfícies */
+  --pfm-background: #0b1220;
+  --pfm-surface: #111c2e;
+  --pfm-surface-elevated: #172338;
+  --pfm-surface-hover: #1d2b42;
+  --pfm-border: #26364d;
+
+  /* Marca: links, foco, ícones e item ativo */
+  --pfm-primary: #3b82f6;
+  --pfm-primary-hover: #60a5fa;
+
+  /*
+   * Fundo do botão principal. Texto branco sobre --pfm-primary tem contraste 3,7:1 (e 2,5:1 no hover),
+   * abaixo do mínimo de 4,5:1 (WCAG AA). Estes tons do mesmo azul dão 5,2:1 e 6,7:1.
+   */
+  --pfm-primary-solid: #2563eb;
+  --pfm-primary-solid-hover: #1d4ed8;
+
+  /* Texto. "muted" só tem contraste suficiente sobre --pfm-background; em cards, use "secondary". */
+  --pfm-text-primary: #f1f5f9;
+  --pfm-text-secondary: #a8b4c7;
+  --pfm-text-muted: #718096;
+  --pfm-text-disabled: #526176;
+  --pfm-text-on-primary: #ffffff;
+
+  /* Estados e valores financeiros: nunca como decoração, e nunca sem ícone, sinal ou texto junto. */
+  --pfm-success: #22c55e;
+  --pfm-error: #f87171;
+  --pfm-warning: #fbbf24;
+  --pfm-info: #38bdf8;
+  --pfm-income: var(--pfm-success);
+  --pfm-expense: var(--pfm-error);
+
+  /* Contorno de campos e checkboxes: precisa de 3:1 para o campo ser percebido; o de cards é só discreto. */
+  --pfm-border-control: var(--pfm-text-muted);
+
+  /* Raios */
+  --pfm-radius-small: 0.25rem; /* 4px: checkbox */
+  --pfm-radius-button: 0.5rem; /* 8px: botões e campos */
+  --pfm-radius-card: 0.75rem; /* 12px: cards e modais */
+
+  /* Medidas de layout e controles */
+  --pfm-sidebar-width: 15.5rem; /* 248px */
+  --pfm-header-height: 4rem; /* 64px */
+  --pfm-content-max-width: 80rem; /* 1280px */
+  --pfm-control-height: 2.75rem; /* 44px: campos e botões */
+  --pfm-control-height-small: 2.5rem; /* 40px: botões compactos */
+
+  /* Sombra só para o que flutua (modal, menu, aviso) */
+  --pfm-shadow-overlay: 0 16px 40px rgb(3 8 18 / 0.5);
+  --pfm-overlay: rgb(3 8 18 / 0.7);
+}
