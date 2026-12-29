@@ -75,7 +75,10 @@ export async function signOut(client: QueryClient) {
   try {
     await authApi.logout()
   } catch (error) {
-    if (await fetchCurrentUser()) throw error
+    const user = await fetchCurrentUser().catch(() => {
+      throw error
+    })
+    if (user) throw error
     await endSession(client, 'logout')
     if (error instanceof ApiError && error.status !== 401) toast.warning(error.message, { duration: Infinity })
     return
@@ -86,8 +89,31 @@ export async function signOut(client: QueryClient) {
 /** Reage, em qualquer consulta ou escrita, à sessão que acabou ou que passou a ser de outra pessoa. */
 export function handleSessionError(error: Error, client: QueryClient) {
   if (!(error instanceof ApiError)) return
-  if (error.status === 401) void endSession(client, 'expiration')
-  if (error.kind === 'session-changed') void client.invalidateQueries({ queryKey: SESSION_KEY })
+  if (error.kind === 'csrf-rejected' || error.kind === 'session-changed') void recheckSession(client)
+  else if (error.status === 401) void endSession(client, 'expiration')
+}
+
+/**
+ * Uma escrita foi barrada (CSRF, ou outra conta no cookie). Pergunta à API de quem é a sessão:
+ * - ainda é a mesma: a tela fica como está, com o erro, e o usuário decide se tenta de novo;
+ * - terminou ou é de outra conta: a própria consulta apaga os dados e troca a tela;
+ * - não deu para saber: os dados também saem, até a API confirmar quem está logado.
+ */
+async function recheckSession(client: QueryClient) {
+  const userBefore = client.getQueryData<Session>(SESSION_KEY)?.user
+
+  try {
+    const { user } = await client.query({ ...sessionQuery, staleTime: 0, retry: false })
+    if (userBefore && user && user.id !== userBefore.id) {
+      toast.warning('Outra conta entrou neste navegador', { description: 'A última operação não foi feita.' })
+    }
+  } catch {
+    // Sem ninguém logado na tela, não há dados a proteger: o erro da própria escrita basta.
+    if (!userBefore) return
+    void client.resetQueries({ queryKey: SESSION_KEY })
+    clearUserData(client)
+    toast.warning('A última operação não foi feita', { description: 'Não foi possível confirmar a sua sessão.' })
+  }
 }
 
 /** Tudo o que não é a própria sessão é dado do usuário. */

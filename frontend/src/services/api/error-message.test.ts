@@ -26,7 +26,8 @@ describe('escrita que pode ter sido gravada', () => {
     ['proxy sem resposta da API (504)', apiError('http', 504), true],
     ['recusa por regra (422)', apiError('http', 422), false],
     ['erro interno (500)', apiError('http', 500), false],
-    ['outra conta na sessão', apiError('session-changed'), false],
+    ['token CSRF recusado', new ApiError({ kind: 'csrf-rejected', message: '', notExecuted: true }), false],
+    ['rede caiu antes do envio', new ApiError({ kind: 'network', message: '', notExecuted: true }), false],
     ['erro de programação', new TypeError('x'), false],
   ])('%s: %s', (_, error, expected) => {
     expect(mayHaveBeenSaved(error)).toBe(expected)

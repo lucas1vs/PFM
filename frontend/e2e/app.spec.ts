@@ -1,6 +1,6 @@
 import { expect } from '@playwright/test'
 
-import { expectSoundPage, heading, isDesktop, openMenu, test } from './fixtures'
+import { expectSoundPage, goTo, heading, isDesktop, openMenu, test } from './fixtures'
 
 test.beforeEach(({ api }) => {
   api.state.session = api.ana
@@ -72,7 +72,7 @@ for (const path of ['/', '/design-system', '/nao-existe']) {
   test(`${path} não tem rolagem horizontal nem problema de acessibilidade`, async ({ page }) => {
     await page.goto(path)
     await expect(page.getByRole('main')).not.toBeEmpty()
-    await expect(page.getByRole('status', { name: 'Carregando a página' })).toHaveCount(0)
+    await expect(page.getByText('Carregando a página')).toHaveCount(0)
 
     await expectSoundPage(page)
   })
@@ -110,4 +110,42 @@ test('teclado: o primeiro Tab leva ao atalho para o conteúdo', async ({ page })
   await expect(skipLink).toBeInViewport()
   await page.keyboard.press('Enter')
   await expect(page.getByRole('main')).toBeFocused()
+})
+
+test.describe('o código de cada página só é baixado quando ela é aberta', () => {
+  const pageScript = /\/assets\/categories-page-.*\.js$/
+
+  test('até chegar, aparece o carregamento, com o menu no lugar', async ({ page }) => {
+    let release = () => {}
+    const released = new Promise<void>((resolve) => (release = resolve))
+    await page.route(pageScript, async (route) => {
+      await released
+      await route.continue()
+    })
+    await page.goto('/')
+    await (await openMenu(page)).getByRole('link', { name: 'Categorias' }).click()
+
+    await expect(page.getByText('Carregando a página')).toBeVisible()
+    await expect(page.getByRole('banner')).toBeVisible()
+    release()
+    await expect(heading(page, 'Categorias')).toBeVisible()
+    await expect(page.getByRole('button', { name: 'Nova categoria' })).toBeVisible()
+  })
+
+  test.describe('se não chegar', () => {
+    // O navegador registra no console o arquivo que não baixou: aqui isso é o esperado.
+    test.use({ consoleErrors: undefined })
+
+    test('dá para recarregar', async ({ page }) => {
+      await page.route(pageScript, (route) => route.abort())
+      await page.goto('/')
+      await (await openMenu(page)).getByRole('link', { name: 'Categorias' }).click()
+      await expect(page.getByText('Não foi possível abrir esta página')).toBeVisible()
+
+      await page.unroute(pageScript)
+      await page.getByRole('button', { name: 'Recarregar' }).click()
+      await expect(page.getByRole('button', { name: 'Nova categoria' })).toBeVisible()
+      await goTo(page, 'Fontes financeiras')
+    })
+  })
 })

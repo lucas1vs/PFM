@@ -1,19 +1,9 @@
 import type { RouteObject } from 'react-router'
 
-import { AppLayout } from '@/components/layout/app-layout'
 import type { PageHandle } from '@/components/layout/page-handle'
 import { Spinner } from '@/components/ui/spinner'
 import { AuthLayout } from '@/features/auth/auth-layout'
-import { ChangePasswordPage } from '@/features/auth/pages/change-password-page'
-import { ConfirmEmailPage } from '@/features/auth/pages/confirm-email-page'
-import { ForgotPasswordPage } from '@/features/auth/pages/forgot-password-page'
-import { LoginCodePage } from '@/features/auth/pages/login-code-page'
-import { LoginPage } from '@/features/auth/pages/login-page'
-import { RegisterPage } from '@/features/auth/pages/register-page'
-import { ResetPasswordPage } from '@/features/auth/pages/reset-password-page'
-import { GuestOnly, RequireSession } from '@/features/auth/session-guards'
-import { UserMenu } from '@/features/auth/user-menu'
-import { HomePage } from '@/features/home/home-page'
+import { GuestOnly } from '@/features/auth/session-guards'
 
 import { NotFoundPage } from './not-found-page'
 import { RouteErrorPage } from './route-error-page'
@@ -37,29 +27,48 @@ export function createRoutes({ designSystemEnabled }: RouteOptions): RouteObject
     errorElement,
     hydrateFallbackElement,
     children: [
-      { path: 'entrar', element: <LoginPage />, handle: page('Entrar') },
+      {
+        path: 'entrar',
+        lazy: async () => ({ Component: (await import('@/features/auth/pages/login-page')).LoginPage }),
+        handle: page('Entrar'),
+      },
       {
         path: 'entrar/codigo',
-        element: <LoginCodePage />,
+        lazy: async () => ({ Component: (await import('@/features/auth/pages/login-code-page')).LoginCodePage }),
         handle: page('Confirme que é você', 'Falta só o código que enviamos por e-mail.'),
       },
-      { path: 'cadastro', element: <RegisterPage />, handle: page('Criar conta') },
-      { path: 'confirmar-email', element: <ConfirmEmailPage />, handle: page('Confirmar e-mail') },
+      {
+        path: 'cadastro',
+        lazy: async () => ({ Component: (await import('@/features/auth/pages/register-page')).RegisterPage }),
+        handle: page('Criar conta'),
+      },
+      {
+        path: 'confirmar-email',
+        lazy: async () => ({ Component: (await import('@/features/auth/pages/confirm-email-page')).ConfirmEmailPage }),
+        handle: page('Confirmar e-mail'),
+      },
       {
         path: 'recuperar-senha',
-        element: <ForgotPasswordPage />,
+        lazy: async () => ({
+          Component: (await import('@/features/auth/pages/forgot-password-page')).ForgotPasswordPage,
+        }),
         handle: page('Recuperar senha', 'Informe o e-mail da conta para receber as instruções.'),
       },
-      { path: 'redefinir-senha', element: <ResetPasswordPage />, handle: page('Redefinir senha') },
+      {
+        path: 'redefinir-senha',
+        lazy: async () => ({
+          Component: (await import('@/features/auth/pages/reset-password-page')).ResetPasswordPage,
+        }),
+        handle: page('Redefinir senha'),
+      },
     ],
   }
 
   const privateRoutes: RouteObject = {
-    element: (
-      <RequireSession>
-        <AppLayout showDesignSystem={designSystemEnabled} userMenu={<UserMenu />} />
-      </RequireSession>
-    ),
+    lazy: async () => {
+      const { PrivateLayout } = await import('./private-layout')
+      return { element: <PrivateLayout showDesignSystem={designSystemEnabled} /> }
+    },
     errorElement,
     hydrateFallbackElement,
     children: [
@@ -67,7 +76,11 @@ export function createRoutes({ designSystemEnabled }: RouteOptions): RouteObject
         // Erro numa página mantém o menu e o cabeçalho no lugar.
         errorElement,
         children: [
-          { index: true, element: <HomePage />, handle: page('Visão geral') },
+          {
+            index: true,
+            lazy: async () => ({ Component: (await import('@/features/home/home-page')).HomePage }),
+            handle: page('Visão geral'),
+          },
           {
             path: 'fontes',
             handle: page('Fontes financeiras', 'Onde está o seu dinheiro'),
@@ -97,7 +110,13 @@ export function createRoutes({ designSystemEnabled }: RouteOptions): RouteObject
             handle: page('Categorias', 'Como você organiza receitas e despesas'),
             lazy: async () => ({ Component: (await import('@/features/categories/categories-page')).CategoriesPage }),
           },
-          { path: 'conta/senha', element: <ChangePasswordPage />, handle: page('Alterar senha') },
+          {
+            path: 'conta/senha',
+            lazy: async () => ({
+              Component: (await import('@/features/auth/pages/change-password-page')).ChangePasswordPage,
+            }),
+            handle: page('Alterar senha'),
+          },
           { path: '*', element: <NotFoundPage />, handle: page('Página não encontrada') },
         ],
       },
@@ -106,7 +125,10 @@ export function createRoutes({ designSystemEnabled }: RouteOptions): RouteObject
 
   // Só tem dados de exemplo, então abre sem login e até sem a API no ar.
   const designSystemRoute: RouteObject = {
-    element: <AppLayout showDesignSystem />,
+    lazy: async () => {
+      const { AppLayout } = await import('@/components/layout/app-layout')
+      return { element: <AppLayout showDesignSystem /> }
+    },
     errorElement,
     hydrateFallbackElement,
     children: [

@@ -1,12 +1,14 @@
 import { z } from 'zod'
 
-import { daysBetween, monthOf, today } from '@/lib/dates'
+import { INVALID_DATE_MESSAGE } from '@/lib/date-input'
+import { daysBetween, isDate, monthOf, today } from '@/lib/dates'
 
 import { MAX_PERIOD_DAYS, transactionStatuses, transactionTypes, type TransactionFilters } from './transactions-api'
 
 /** Problema do período, com as regras da API; `null` se está certo. */
 export function periodProblem(from: string, to: string) {
   if (from === '' || to === '') return 'Informe o início e o fim do período.'
+  if (!isDate(from) || !isDate(to)) return INVALID_DATE_MESSAGE
   if (to < from) return 'O fim do período não pode ser anterior ao início.'
   if (daysBetween(from, to) > MAX_PERIOD_DAYS) return `O período deve ter no máximo ${MAX_PERIOD_DAYS} dias.`
   return null

@@ -3,6 +3,7 @@ import { useWatch, type Control } from 'react-hook-form'
 import { Link } from 'react-router'
 
 import { CheckboxField } from '@/components/form/checkbox-field'
+import { DateField } from '@/components/form/date-field'
 import { SelectField } from '@/components/form/select-field'
 import { TextField } from '@/components/form/text-field'
 import { Alert } from '@/components/ui/alert'
@@ -74,7 +75,7 @@ export function TransactionFields({ control, type, fields, current }: Transactio
           required
         />
       )}
-      {has('date') && <TextField control={control} name="date" label="Data" type="date" required />}
+      {has('date') && <DateField control={control} name="date" label="Data" required />}
       {has('sourceId') && (
         <SelectField
           control={control}

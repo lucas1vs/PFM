@@ -5,14 +5,15 @@ import { useId, useState } from 'react'
 import { useForm } from 'react-hook-form'
 import { z } from 'zod'
 
+import { DateField } from '@/components/form/date-field'
 import { SelectField } from '@/components/form/select-field'
-import { TextField } from '@/components/form/text-field'
 import { Button } from '@/components/ui/button'
 import { Card } from '@/components/ui/card'
 import { categoriesQuery } from '@/features/categories/categories-api'
 import { categoryOptionGroups } from '@/features/categories/category-options'
 import { sourceOptions } from '@/features/sources/source-types'
 import { sourcesQuery } from '@/features/sources/sources-api'
+import { isDate } from '@/lib/dates'
 import { cn } from '@/lib/utils'
 
 import { periodProblem } from './filters'
@@ -39,7 +40,7 @@ const filterSchema = z
   })
   .superRefine(({ from, to }, context) => {
     const message = periodProblem(from, to)
-    if (message) context.addIssue({ code: 'custom', path: [from === '' ? 'from' : 'to'], message })
+    if (message) context.addIssue({ code: 'custom', path: [isDate(from) ? 'to' : 'from'], message })
   })
 
 interface TransactionFiltersFormProps {
@@ -98,8 +99,8 @@ export function TransactionFiltersForm({ filters, onApply, onClear }: Transactio
         onSubmit={onSubmit}
         className={cn('grid gap-4 sm:grid-cols-2 lg:grid lg:grid-cols-3', !isOpen && 'hidden')}
       >
-        <TextField control={control} name="from" label="De" type="date" hideOptional />
-        <TextField control={control} name="to" label="Até" type="date" hideOptional />
+        <DateField control={control} name="from" label="De" hideOptional />
+        <DateField control={control} name="to" label="Até" hideOptional />
         <SelectField
           control={control}
           name="type"

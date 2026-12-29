@@ -1,7 +1,8 @@
 import { z } from 'zod'
 
 import { parseAmount } from '@/lib/amount-input'
-import { today } from '@/lib/dates'
+import { INVALID_DATE_MESSAGE } from '@/lib/date-input'
+import { isDate, today } from '@/lib/dates'
 
 /** Tipos que o usuário registra. Os outros são de telas próprias. */
 export type EntryType = 'Income' | 'Expense' | 'Transfer'
@@ -38,7 +39,8 @@ export function transactionFormSchema(fields: FieldName[]) {
 
       check('amount', parseAmount(values.amount).problem)
       check('date', values.date === '' && 'Data é obrigatória.')
-      check('date', values.date !== '' && values.date < MIN_DATE && 'Confira o ano da data.')
+      check('date', values.date !== '' && !isDate(values.date) && INVALID_DATE_MESSAGE)
+      check('date', isDate(values.date) && values.date < MIN_DATE && 'Confira o ano da data.')
       check('sourceId', values.sourceId === '' && 'Fonte é obrigatória.')
       check('destinationSourceId', values.destinationSourceId === '' && 'Fonte de destino é obrigatória.')
       check(
@@ -48,7 +50,10 @@ export function transactionFormSchema(fields: FieldName[]) {
           'A fonte de origem e a de destino devem ser diferentes.',
       )
       check('categoryId', values.categoryId === '' && 'Categoria é obrigatória.')
-      check('pending', values.date > today() && !values.pending && 'Com data futura, marque como pendente.')
+      check(
+        'pending',
+        isDate(values.date) && values.date > today() && !values.pending && 'Com data futura, marque como pendente.',
+      )
     })
 }
 

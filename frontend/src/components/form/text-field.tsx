@@ -8,7 +8,7 @@ import { Input } from '@/components/ui/input'
 
 interface TextFieldProps<TInput extends FieldValues, TOutput> extends Pick<
   ComponentProps<'input'>,
-  'type' | 'inputMode' | 'autoComplete' | 'placeholder' | 'maxLength' | 'min' | 'max' | 'disabled'
+  'type' | 'inputMode' | 'autoComplete' | 'placeholder' | 'maxLength' | 'disabled'
 > {
   control: Control<TInput, unknown, TOutput>
   name: FieldPath<TInput>
@@ -18,7 +18,7 @@ interface TextFieldProps<TInput extends FieldValues, TOutput> extends Pick<
   hideOptional?: boolean
 }
 
-/** Campo de texto, número ou data ligado ao React Hook Form. */
+/** Campo de texto ligado ao React Hook Form. */
 export function TextField<TInput extends FieldValues, TOutput>({
   control,
   name,

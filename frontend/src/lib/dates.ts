@@ -11,6 +11,14 @@ export function today() {
   return brasiliaDate.format(new Date())
 }
 
+/** Se o texto é uma data "AAAA-MM-DD" que existe no calendário. */
+export function isDate(text: string) {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(text)) return false
+  // Conta feita toda em UTC: 30 de fevereiro viraria março, e o texto deixaria de ser igual.
+  const date = new Date(`${text}T00:00:00Z`)
+  return !Number.isNaN(date.getTime()) && date.toISOString().startsWith(text)
+}
+
 /** Primeiro e último dia do mês da data. */
 export function monthOf(date: string) {
   const [year = 0, month = 0] = date.split('-').map(Number)

@@ -1,7 +1,6 @@
-import { Outlet } from 'react-router'
-
 import { Logo } from '@/components/layout/logo'
 import { pageTitle, useCurrentPage } from '@/components/layout/page-handle'
+import { PageOutlet } from '@/components/layout/page-outlet'
 import { Card } from '@/components/ui/card'
 import { useFocusOnNavigation } from '@/hooks/use-focus-on-navigation'
 
@@ -25,7 +24,7 @@ export function AuthLayout() {
           <h1 className="text-lg font-semibold">{page.title}</h1>
           {page.description && <p className="text-sm text-foreground-secondary">{page.description}</p>}
         </div>
-        <Outlet />
+        <PageOutlet />
       </Card>
     </main>
   )

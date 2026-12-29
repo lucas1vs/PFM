@@ -113,11 +113,32 @@ describe('lista', () => {
     const before = api.requests.length
 
     await user.clear(field('Até'))
-    await user.type(field('Até'), '2026-11-01')
+    await user.type(field('Até'), '01112026')
+    await user.click(screen.getByRole('button', { name: 'Filtrar' }))
+    expect(await screen.findByText('O fim do período não pode ser anterior ao início.')).toBeVisible()
+
+    await user.clear(field('De'))
+    await user.type(field('De'), '31022026')
+    await user.click(screen.getByRole('button', { name: 'Filtrar' }))
+    expect(await screen.findByText('Informe uma data válida, no formato dd/mm/aaaa.')).toBeVisible()
+    expect(field('De')).toBeInvalid()
+
+    expect(api.requests).toHaveLength(before)
+  })
+
+  it('o período aparece em dd/mm/aaaa, e vai para a URL e para a API em aaaa-mm-dd', async () => {
+    const user = userEvent.setup()
+    const router = renderApp('/movimentacoes')
+    await screen.findByText('Nenhuma movimentação encontrada')
+    expect(field('De')).toHaveValue('01/12/2026')
+    expect(field('Até')).toHaveValue('31/12/2026')
+
+    await user.clear(field('De'))
+    await user.type(field('De'), '31122025')
     await user.click(screen.getByRole('button', { name: 'Filtrar' }))
 
-    expect(await screen.findByText('O fim do período não pode ser anterior ao início.')).toBeVisible()
-    expect(api.requests).toHaveLength(before)
+    await waitFor(() => expect(router.state.location.search).toBe('?de=2025-12-31&ate=2026-12-31'))
+    await waitFor(() => expect(api.requests.at(-1)?.query.get('from')).toBe('2025-12-31'))
   })
 
   it('pagina pela API', async () => {

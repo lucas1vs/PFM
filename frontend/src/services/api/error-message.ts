@@ -16,9 +16,8 @@ export function errorMessage(error: unknown) {
  * cegas duplicaria um lançamento.
  */
 export function mayHaveBeenSaved(error: unknown) {
-  if (!(error instanceof ApiError)) return false
-  if (error.kind === 'http') return error.status === 502 || error.status === 504
-  return error.kind !== 'session-changed'
+  if (!(error instanceof ApiError) || error.notExecuted) return false
+  return error.kind !== 'http' || error.status === 502 || error.status === 504
 }
 
 function formatWait(seconds: number) {

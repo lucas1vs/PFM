@@ -24,7 +24,7 @@ describe('quem está logado', () => {
     startFakeApi()
     renderApp('/')
 
-    expect(screen.getByText('Verificando a sessão')).toBeInTheDocument()
+    expect(await screen.findByText('Verificando a sessão')).toBeInTheDocument()
     expect(screen.queryByRole('navigation')).toBeNull()
     expect(await heading('Visão geral')).toBeVisible()
   })
@@ -195,5 +195,94 @@ describe('outra conta no mesmo navegador', () => {
     await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
     expect(api.bodiesOf('POST', '/financial-sources')).toEqual([])
     expect(screen.queryByText(/da Ana/)).toBeNull()
+    expect(await screen.findByText('Outra conta entrou neste navegador')).toBeVisible()
+  })
+})
+
+describe('escrita recusada por CSRF', () => {
+  const rejection = () => problem(400, 'Token CSRF ausente ou inválido.')
+  const attempts = (api: ReturnType<typeof startFakeApi>) =>
+    api.requests.filter(({ method, path }) => method === 'POST' && path === '/financial-sources').length
+
+  /** Abre o cadastro de fonte, preenchido, e deixa a API pronta para recusar o envio. */
+  async function fillNewSource(reject: (api: ReturnType<typeof startFakeApi>) => void = () => {}) {
+    const { api, user } = openSources()
+    await user.click(await screen.findByRole('button', { name: 'Nova fonte' }))
+    await user.type(screen.getByLabelText('Nome'), 'Carteira')
+    await user.click(screen.getByRole('combobox', { name: 'Tipo' }))
+    await user.click(await screen.findByRole('option', { name: 'Outra fonte' }))
+    api.respondOnce('POST', '/financial-sources', () => {
+      reject(api)
+      return rejection()
+    })
+    const submit = () => user.click(screen.getByRole('button', { name: 'Criar fonte' }))
+    return { api, submit }
+  }
+
+  it('com a mesma sessão: explica, mantém o formulário e só grava num novo clique', async () => {
+    const { api, submit } = await fillNewSource()
+    const sessionChecks = () => api.requests.filter(({ path }) => path === '/auth/me').length
+
+    const before = sessionChecks()
+    await submit()
+
+    expect(await screen.findByText(/a operação não foi feita. Confira os dados e tente de novo/)).toBeVisible()
+    await waitFor(() => expect(sessionChecks()).toBeGreaterThan(before))
+    expect(screen.getByLabelText('Nome')).toHaveValue('Carteira')
+    expect(screen.queryByText('Sua sessão terminou')).toBeNull()
+    expect(attempts(api)).toBe(1)
+    expect(api.bodiesOf('POST', '/financial-sources')).toEqual([])
+
+    await submit()
+
+    expect(await screen.findByRole('link', { name: 'Carteira' })).toBeVisible()
+    expect(attempts(api)).toBe(2)
+    expect(api.bodiesOf('POST', '/financial-sources')).toHaveLength(1)
+  })
+
+  it('com outra conta no navegador: troca os dados na tela, sem repetir', async () => {
+    const { api, submit } = await fillNewSource((api) => {
+      api.state.session = api.bia
+    })
+    await submit()
+
+    expect(await screen.findByText('Conta da Bia')).toBeVisible()
+    expect(screen.queryByText('Conta da Ana')).toBeNull()
+    expect(screen.queryByRole('dialog')).toBeNull()
+    expect(attempts(api)).toBe(1)
+    expect(api.bodiesOf('POST', '/financial-sources')).toEqual([])
+  })
+
+  it('com a sessão terminada: leva ao login, sem repetir', async () => {
+    const { api, submit } = await fillNewSource((api) => {
+      api.state.session = null
+    })
+    await submit()
+
+    expect(await screen.findByText('Sua sessão terminou')).toBeVisible()
+    expect(attempts(api)).toBe(1)
+  })
+
+  it('sem conseguir confirmar a sessão: apaga os dados, não repete, e volta quando a API responder', async () => {
+    let online = false
+    // A rede cai junto com a recusa, e continua fora até `online`.
+    const dropSessionChecks = (api: ReturnType<typeof startFakeApi>) =>
+      api.respondOnce('GET', '/auth/me', () => {
+        if (online) return { status: 200, body: api.ana }
+        dropSessionChecks(api)
+        return { status: 0 }
+      })
+    const { api, submit } = await fillNewSource(dropSessionChecks)
+    await submit()
+
+    expect(await screen.findByText('Não foi possível abrir o PFM')).toBeVisible()
+    expect(screen.queryByText('Conta da Ana')).toBeNull()
+    expect(screen.queryByRole('dialog')).toBeNull()
+
+    online = true
+    await userEvent.click(screen.getByRole('button', { name: 'Tentar de novo' }))
+    expect(await screen.findByText('Conta da Ana')).toBeVisible()
+    expect(attempts(api)).toBe(1)
+    expect(api.bodiesOf('POST', '/financial-sources')).toEqual([])
   })
 })

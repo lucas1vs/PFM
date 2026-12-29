@@ -50,6 +50,16 @@ export default defineConfig(({ mode }) => {
     },
     server: { port: 5173, strictPort: true, proxy },
     preview: { port: 4173, strictPort: true, proxy, headers: productionHeaders },
+    build: {
+      rolldownOptions: {
+        output: {
+          codeSplitting: {
+            // Mudam só quando a versão muda: separados, continuam no cache do navegador de uma publicação para a outra.
+            groups: [{ name: 'react', test: /node_modules[\\/](react|react-dom|react-router|scheduler)[\\/]/ }],
+          },
+        },
+      },
+    },
     test: {
       environment: 'jsdom',
       include: ['src/**/*.test.{ts,tsx}'],

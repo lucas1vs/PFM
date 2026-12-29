@@ -113,6 +113,7 @@ export async function saveAndRefresh<TResult>(client: QueryClient, operation: ()
     await refreshTransactions(client)
     return result
   } catch (error) {
+    if (error instanceof ApiError && error.notExecuted) throw error
     // Também numa recusa (409, 422): o que está na tela pode estar desatualizado.
     void refreshTransactions(client)
     if (!mayHaveBeenSaved(error)) throw error

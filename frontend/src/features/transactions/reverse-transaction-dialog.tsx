@@ -4,10 +4,12 @@ import { useForm } from 'react-hook-form'
 import { toast } from 'sonner'
 import { z } from 'zod'
 
+import { DateField } from '@/components/form/date-field'
 import { FormDialog } from '@/components/form/form-dialog'
 import { TextField } from '@/components/form/text-field'
 import { useFormAction } from '@/components/form/use-form-action'
-import { today } from '@/lib/dates'
+import { INVALID_DATE_MESSAGE } from '@/lib/date-input'
+import { isDate, today } from '@/lib/dates'
 import { formatCurrency } from '@/lib/format'
 
 import { reverseTransaction, saveAndRefresh, type Transaction } from './transactions-api'
@@ -17,6 +19,7 @@ const reverseSchema = ({ date: originalDate }: Transaction) =>
     date: z
       .string()
       .min(1, 'Data é obrigatória.')
+      .refine(isDate, { error: INVALID_DATE_MESSAGE, abort: true })
       .refine((date) => date <= today(), 'A data do estorno não pode ser futura.')
       .refine((date) => date >= originalDate, 'A data do estorno não pode ser anterior à do lançamento.'),
     description: z.string().trim().max(200, 'Descrição deve ter no máximo 200 caracteres.'),
@@ -47,11 +50,10 @@ export function ReverseTransactionDialog({ transaction, onClose }: { transaction
       onSubmit={onSubmit}
       onClose={onClose}
     >
-      <TextField
+      <DateField
         control={form.control}
         name="date"
         label="Data do estorno"
-        type="date"
         min={transaction.date}
         max={today()}
         required

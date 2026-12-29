@@ -186,8 +186,20 @@ describe('detalhes', () => {
     expect(await screen.findByRole('heading', { level: 2, name: 'Nubank' })).toBeVisible()
     expect(textOf(screen.getByRole('main'))).toContain('R$ 100,30')
 
-    await user.type(screen.getByLabelText('Data'), '2026-11-30')
+    const date = screen.getByLabelText('Data')
+    await user.type(date, '30112026')
+    expect(date).toHaveValue('30/11/2026')
     await waitFor(() => expect(textOf(screen.getByRole('main'))).toContain('Em 30/11/2026: R$ 100,10'))
+    expect(api.requests.at(-1)?.query.get('date')).toBe('2026-11-30')
+
+    const before = api.requests.length
+    await user.clear(date)
+    await user.type(date, '31112026')
+    expect(await screen.findByText('Informe uma data válida, no formato dd/mm/aaaa.')).toBeVisible()
+    await user.clear(date)
+    await user.type(date, '30122026')
+    expect(await screen.findByText('A data não pode ser futura.')).toBeVisible()
+    expect(api.requests).toHaveLength(before)
   })
 
   it('de outro usuário não é encontrada', async () => {

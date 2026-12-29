@@ -9,9 +9,10 @@ import { LoadError } from '@/components/load-error'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { Card, CardFooter, CardHeader, CardTitle } from '@/components/ui/card'
+import { DateInput } from '@/components/ui/date-input'
 import { Field } from '@/components/ui/field'
-import { Input } from '@/components/ui/input'
-import { today } from '@/lib/dates'
+import { INVALID_DATE_MESSAGE } from '@/lib/date-input'
+import { isDate, today } from '@/lib/dates'
 import { formatCurrency, formatDate } from '@/lib/format'
 import { errorMessage } from '@/services/api'
 
@@ -78,19 +79,23 @@ function SourceDetails({ source }: { source: Source }) {
   )
 }
 
+function dateProblem(date: string) {
+  if (!isDate(date)) return INVALID_DATE_MESSAGE
+  return date > today() ? 'A data não pode ser futura.' : 'Confira o ano da data.'
+}
+
 function BalanceOnDate({ sourceId }: { sourceId: string }) {
   const [date, setDate] = useState('')
-  // Enquanto o ano é digitado, o campo passa por datas como 0002-12-01: só consulta quando faz sentido.
-  const isComplete = date >= '1900-01-01' && date <= today()
+  const isComplete = isDate(date) && date >= '1900-01-01' && date <= today()
+  // Só reclama depois que a data foi digitada inteira.
+  const problem = date.length < 'dd/mm/aaaa'.length || isComplete ? undefined : dateProblem(date)
   const { data, error, isFetching } = useQuery({ ...balanceOnQuery(sourceId, date), enabled: isComplete })
 
   return (
     <Card>
       <CardTitle className="text-base">Saldo em outra data</CardTitle>
-      <Field label="Data" hint="Saldo no fim do dia escolhido, até hoje." required>
-        {(aria) => (
-          <Input {...aria} type="date" max={today()} value={date} onChange={(event) => setDate(event.target.value)} />
-        )}
+      <Field label="Data" hint="Saldo no fim do dia escolhido, até hoje." error={problem} required>
+        {(aria) => <DateInput {...aria} max={today()} value={date} onChange={setDate} />}
       </Field>
       <p aria-live="polite" className="min-h-6">
         {isComplete && isFetching && <span className="text-foreground-secondary">Consultando…</span>}

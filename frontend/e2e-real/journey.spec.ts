@@ -178,11 +178,82 @@ test('outra conta no mesmo navegador não vê nem grava nada da anterior, em nen
   await expect(page.getByText('Conta da Ana')).toHaveCount(0)
 })
 
+/** Conta as tentativas de criar fonte que saíram do navegador, aceitas ou não. */
+function countSourceWrites(page: Page) {
+  const statuses: number[] = []
+  page.on('response', (response) => {
+    const isWrite = response.request().method() === 'POST' && response.url().endsWith('/api/v1/financial-sources')
+    if (isWrite) statuses.push(response.status())
+  })
+  return statuses
+}
+
+test('troca de conta que a aba não percebeu: a API recusa a escrita, e nada é repetido', async ({ page, context }) => {
+  const ana = newAccount('Ana')
+  const bia = newAccount('Bia')
+  await register(page, bia)
+  await register(page, ana)
+  await login(page, ana)
+  await menu(page).getByRole('link', { name: 'Fontes financeiras' }).click()
+  await createSource(page, 'Conta da Ana', 'Conta bancária')
+
+  // O formulário fica pronto, com o token da Ana em memória, e a outra aba troca a conta sem avisar.
+  await page.getByRole('button', { name: 'Nova fonte' }).click()
+  await page.getByLabel('Nome').fill('Reserva da Ana')
+  await choose(page, 'Tipo', 'Outra fonte')
+  const otherTab = await context.newPage()
+  await otherTab.addInitScript(() => {
+    BroadcastChannel.prototype.postMessage = () => {}
+  })
+  await otherTab.goto('/')
+  await logout(otherTab, ana)
+  await login(otherTab, bia)
+  await expect(page.getByLabel('Nome')).toHaveValue('Reserva da Ana')
+
+  const writes = countSourceWrites(page)
+  await page.getByRole('button', { name: 'Criar fonte' }).click()
+
+  await expect(page.getByRole('button', { name: 'Conta de Bia' })).toBeVisible()
+  await expect(page.getByText('Nenhuma fonte financeira')).toBeVisible()
+  await expect(page.getByText('Conta da Ana')).toHaveCount(0)
+  expect(writes).toEqual([400])
+  const saved = await page.request.get('/api/v1/financial-sources?includeArchived=true')
+  expect(await saved.json()).toEqual([])
+})
+
+test('token CSRF inválido com a sessão válida: não repete, não desloga, e um novo clique grava', async ({ page }) => {
+  const account = newAccount('Davi')
+  await register(page, account)
+  await login(page, account)
+  await menu(page).getByRole('link', { name: 'Fontes financeiras' }).click()
+  await page.getByRole('button', { name: 'Nova fonte' }).click()
+  await page.getByLabel('Nome').fill('Carteira')
+  await choose(page, 'Tipo', 'Outra fonte')
+
+  // Estraga o token só da primeira tentativa; quem recusa é a API de verdade.
+  await page.route(
+    '**/api/v1/financial-sources',
+    (route) => route.continue({ headers: { ...route.request().headers(), 'x-csrf-token': 'invalido' } }),
+    { times: 1 },
+  )
+  const writes = countSourceWrites(page)
+  await page.getByRole('button', { name: 'Criar fonte' }).click()
+  await expect(page.getByRole('alert')).toContainText('a operação não foi feita')
+  await page.waitForLoadState('networkidle')
+  expect(writes).toEqual([400])
+  await expect(page.getByLabel('Nome')).toHaveValue('Carteira')
+
+  await page.getByRole('button', { name: 'Criar fonte' }).click()
+  await expect(sourceRow(page, 'Carteira')).toBeVisible()
+  expect(writes).toEqual([400, 201])
+})
+
 test('recuperar e trocar a senha', async ({ page }) => {
   const account = newAccount('Caio')
   await register(page, account)
 
   await page.getByRole('link', { name: 'Esqueci minha senha' }).click()
+  await expect(page.getByRole('heading', { name: 'Recuperar senha' })).toBeVisible()
   await page.getByLabel('E-mail').fill(account.email)
   await page.getByRole('button', { name: 'Enviar instruções' }).click()
   await expect(page.getByText('Se houver uma conta com este e-mail')).toBeVisible()

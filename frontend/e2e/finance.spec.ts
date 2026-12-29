@@ -2,7 +2,7 @@ import { expect, type Page } from '@playwright/test'
 
 import type { FakeApi } from '../src/test/fake-api'
 
-import { choose, expectSoundPage, goTo, openNewTransaction, test, transactionRow } from './fixtures'
+import { choose, expectSoundPage, goTo, isDesktop, openNewTransaction, test, transactionRow } from './fixtures'
 
 const LONG_NAME = 'Conta conjunta para as despesas da casa e das viagens em família de todo o ano de 2026'
 
@@ -200,4 +200,56 @@ test.describe('sem rolagem horizontal nem problema de acessibilidade', () => {
       await expect(page.getByRole('dialog')).toHaveCount(0)
     }
   })
+})
+
+test.describe('datas em dd/mm/aaaa, com o navegador em inglês', () => {
+  // Em Tóquio já é dia 30: o dia de uma data sem hora não pode depender do fuso do computador.
+  test.use({ locale: 'en-US', timezoneId: 'Asia/Tokyo' })
+
+  test('no filtro, no formulário, na lista e no calendário; a API recebe aaaa-mm-dd', async ({ page, api }) => {
+    seed(api)
+    await page.goto('/movimentacoes')
+    await expect(transactionRow(page, 'Almoço')).toContainText('29/12/2026')
+    if (!isDesktop(page)) await page.getByRole('button', { name: 'Filtros' }).click()
+    await expect(page.getByLabel('De', { exact: true })).toHaveValue('01/12/2026')
+    await expect(page.getByLabel('Até', { exact: true })).toHaveValue('31/12/2026')
+
+    await openNewTransaction(page, 'Despesa')
+    const dialog = page.getByRole('dialog')
+    const date = dialog.getByLabel('Data')
+    await expect(date).toHaveValue('29/12/2026')
+    await dialog.getByRole('button', { name: 'Abrir calendário' }).click()
+    await page.keyboard.press('Escape')
+    await expect(dialog).toBeVisible()
+
+    await date.fill('')
+    await date.pressSequentially('31122025')
+    await expect(date).toHaveValue('31/12/2025')
+    await dialog.getByLabel('Valor (R$)').fill('10')
+    await choose(page, 'Fonte usada', 'Nubank')
+    await choose(page, 'Categoria', 'Moradia')
+    await dialog.getByRole('button', { name: 'Registrar despesa' }).click()
+    await expect(dialog).toHaveCount(0)
+    expect(api.bodiesOf('POST', '/transactions')).toMatchObject([{ date: '2025-12-31' }])
+  })
+})
+
+test('escrita recusada por CSRF não é repetida: avisa, e só grava num novo clique', async ({ page, api }) => {
+  await page.goto('/fontes')
+  await page.getByRole('button', { name: 'Nova fonte' }).click()
+  await page.getByLabel('Nome').fill('Carteira')
+  await choose(page, 'Tipo', 'Outra fonte')
+  api.respondOnce('POST', '/financial-sources', { status: 400, body: { title: 'Token CSRF ausente ou inválido.' } })
+  const attempts = () => api.requests.filter(({ method, path }) => method === 'POST' && path === '/financial-sources')
+
+  await page.getByRole('button', { name: 'Criar fonte' }).click()
+  await expect(page.getByRole('alert')).toContainText('a operação não foi feita')
+  await page.waitForLoadState('networkidle')
+  expect(attempts()).toHaveLength(1)
+  await expect(page.getByLabel('Nome')).toHaveValue('Carteira')
+  await expectSoundPage(page)
+
+  await page.getByRole('button', { name: 'Criar fonte' }).click()
+  await expect(main(page).getByRole('link', { name: 'Carteira' })).toBeVisible()
+  expect(attempts()).toHaveLength(2)
 })

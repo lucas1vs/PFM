@@ -1,5 +1,5 @@
 import { useState, type ReactNode } from 'react'
-import { Outlet, ScrollRestoration } from 'react-router'
+import { ScrollRestoration } from 'react-router'
 
 import { Sheet, SheetContent, SheetDescription, SheetTitle } from '@/components/ui/sheet'
 import { useFocusOnNavigation } from '@/hooks/use-focus-on-navigation'
@@ -8,6 +8,7 @@ import { useMediaQuery } from '@/hooks/use-media-query'
 import { Header } from './header'
 import { PageActionsSlot } from './page-actions'
 import { pageTitle, useCurrentPage } from './page-handle'
+import { PageOutlet } from './page-outlet'
 import { SidebarContent } from './sidebar-content'
 
 /** Igual ao breakpoint `lg` do Tailwind: a partir dele a barra lateral é fixa. */
@@ -55,7 +56,7 @@ export function AppLayout({ showDesignSystem, userMenu }: AppLayoutProps) {
         <main id="conteudo" ref={mainRef} tabIndex={-1} className="flex-1 p-4 outline-none md:p-6 lg:p-8">
           <div className="mx-auto w-full max-w-content">
             <PageActionsSlot value={actionsSlot}>
-              <Outlet />
+              <PageOutlet />
             </PageActionsSlot>
           </div>
         </main>
