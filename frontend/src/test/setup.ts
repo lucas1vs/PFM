@@ -1,9 +1,13 @@
 import '@testing-library/jest-dom/vitest'
 
-import { cleanup } from '@testing-library/react'
+import { cleanup, configure } from '@testing-library/react'
 import { afterEach, beforeEach } from 'vitest'
 
 import { setViewport } from './viewport'
+
+// O primeiro teste que abre uma página carregada sob demanda espera o Vitest compilá-la, o que passa do limite padrão
+// de 1 segundo numa máquina ocupada. Só muda quanto se espera: o que não aparecer continua falhando.
+configure({ asyncUtilTimeout: 10_000 })
 
 // O jsdom não implementa estas APIs do navegador, usadas pelo Radix, pelo Recharts e pelo roteador.
 globalThis.ResizeObserver = class {

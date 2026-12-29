@@ -10,7 +10,7 @@ export function ButtonsSection() {
   return (
     <DemoSection
       title="Botões"
-      description="Um botão principal por área. Os demais ficam em Secondary, Outline ou Ghost."
+      description="Um botão principal por área. Os demais usam o estilo secundário, contornado ou discreto."
     >
       <Card>
         <div className="flex flex-wrap items-center gap-3">
@@ -30,7 +30,7 @@ export function ButtonsSection() {
           <Button size="icon" variant="secondary" aria-label="Adicionar conta">
             <Plus aria-hidden />
           </Button>
-          <Button disabled>Desativado</Button>
+          <Button disabled>Desabilitado</Button>
           <LoadingButton />
         </div>
       </Card>

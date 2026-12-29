@@ -15,70 +15,75 @@ const groups: { title: string; swatches: Swatch[] }[] = [
     title: 'Superfícies',
     swatches: [
       {
-        name: 'Background',
+        name: 'Fundo',
         token: '--pfm-background',
         className: 'bg-background',
         use: 'Fundo da página e dos campos',
       },
-      { name: 'Surface', token: '--pfm-surface', className: 'bg-surface', use: 'Cards, menu lateral e modais' },
+      { name: 'Superfície', token: '--pfm-surface', className: 'bg-surface', use: 'Cartões, menu lateral e modais' },
       {
-        name: 'Surface Elevated',
+        name: 'Superfície elevada',
         token: '--pfm-surface-elevated',
         className: 'bg-surface-elevated',
         use: 'Listas abertas e avisos',
       },
       {
-        name: 'Surface Hover',
+        name: 'Superfície ativa',
         token: '--pfm-surface-hover',
         className: 'bg-surface-hover',
         use: 'Item sob o cursor ou ativo',
       },
-      { name: 'Border', token: '--pfm-border', className: 'bg-border', use: 'Contorno de cards e divisórias' },
+      { name: 'Borda', token: '--pfm-border', className: 'bg-border', use: 'Contorno de cartões e divisórias' },
     ],
   },
   {
     title: 'Marca',
     swatches: [
-      { name: 'Primary', token: '--pfm-primary', className: 'bg-primary', use: 'Item ativo, ícones e gráficos' },
+      { name: 'Principal', token: '--pfm-primary', className: 'bg-primary', use: 'Item ativo, ícones e gráficos' },
       {
-        name: 'Primary Hover',
+        name: 'Principal clara',
         token: '--pfm-primary-hover',
         className: 'bg-primary-hover',
         use: 'Links e contorno de foco',
       },
       {
-        name: 'Primary Solid',
+        name: 'Botão principal',
         token: '--pfm-primary-solid',
         className: 'bg-primary-solid',
-        use: 'Fundo do botão principal',
+        use: 'Fundo, com texto branco',
       },
       {
-        name: 'Primary Solid Hover',
+        name: 'Botão em destaque',
         token: '--pfm-primary-solid-hover',
         className: 'bg-primary-solid-hover',
-        use: 'Botão principal sob o cursor',
+        use: 'Fundo do botão sob o cursor',
       },
     ],
   },
   {
     title: 'Texto',
     swatches: [
-      { name: 'Text Primary', token: '--pfm-text-primary', className: 'bg-foreground', use: 'Títulos e conteúdo' },
+      { name: 'Texto principal', token: '--pfm-text-primary', className: 'bg-foreground', use: 'Títulos e conteúdo' },
       {
-        name: 'Text Secondary',
+        name: 'Texto secundário',
         token: '--pfm-text-secondary',
         className: 'bg-foreground-secondary',
         use: 'Apoio, em qualquer superfície',
       },
-      { name: 'Text Muted', token: '--pfm-text-muted', className: 'bg-foreground-muted', use: 'Só sobre o Background' },
       {
-        name: 'Text Disabled',
-        token: '--pfm-text-disabled',
-        className: 'bg-foreground-disabled',
-        use: 'Só em controles desativados',
+        name: 'Texto auxiliar',
+        token: '--pfm-text-muted',
+        className: 'bg-foreground-muted',
+        use: 'Só sobre o fundo da página',
       },
       {
-        name: 'Text On Primary',
+        name: 'Texto desabilitado',
+        token: '--pfm-text-disabled',
+        className: 'bg-foreground-disabled',
+        use: 'Só em controles desabilitados',
+      },
+      {
+        name: 'Texto sobre a cor principal',
         token: '--pfm-text-on-primary',
         className: 'bg-primary-foreground',
         use: 'Texto do botão principal',
@@ -88,10 +93,10 @@ const groups: { title: string; swatches: Swatch[] }[] = [
   {
     title: 'Estados e valores',
     swatches: [
-      { name: 'Success / Income', token: '--pfm-success', className: 'bg-success', use: 'Sucesso e receitas' },
-      { name: 'Error / Expense', token: '--pfm-error', className: 'bg-error', use: 'Erros e despesas' },
-      { name: 'Warning / Pending', token: '--pfm-warning', className: 'bg-warning', use: 'Alertas e previstos' },
-      { name: 'Information', token: '--pfm-info', className: 'bg-info', use: 'Informações' },
+      { name: 'Sucesso / Receita', token: '--pfm-success', className: 'bg-success', use: 'Sucesso e receitas' },
+      { name: 'Erro / Despesa', token: '--pfm-error', className: 'bg-error', use: 'Erros e despesas' },
+      { name: 'Alerta / Previsto', token: '--pfm-warning', className: 'bg-warning', use: 'Alertas e previstos' },
+      { name: 'Informação', token: '--pfm-info', className: 'bg-info', use: 'Informações' },
     ],
   },
 ]
@@ -122,8 +127,8 @@ function SwatchCard({ name, token, className, use }: Swatch) {
 
   return (
     <li className="overflow-hidden rounded-lg border bg-surface">
-      <div className={cn('h-12 border-b', className)} />
-      <div className="flex flex-col gap-1 p-4">
+      <div className={cn('h-10 border-b', className)} />
+      <div className="flex flex-col gap-1 p-3">
         <span className="text-sm font-medium">{name}</span>
         <code className="font-sans text-xs text-foreground-secondary tabular-nums">{value}</code>
         <span className="text-xs text-foreground-secondary">{use}</span>

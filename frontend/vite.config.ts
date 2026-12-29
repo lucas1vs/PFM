@@ -55,6 +55,8 @@ export default defineConfig(({ mode }) => {
       include: ['src/**/*.test.{ts,tsx}'],
       setupFiles: ['src/test/setup.ts'],
       restoreMocks: true,
+      // Acima do asyncUtilTimeout de src/test/setup.ts, para a falha mostrar o que não apareceu.
+      testTimeout: 15_000,
     },
   }
 })

@@ -8,7 +8,7 @@ import { DemoSection } from '../demo-section'
 
 export function IndicatorsSection() {
   return (
-    <DemoSection title="Badges e indicadores" description="A cor reforça a informação, mas nunca é a única pista.">
+    <DemoSection title="Etiquetas e indicadores" description="A cor reforça a informação, mas nunca é a única pista.">
       <Card>
         <div className="flex flex-wrap items-center gap-3">
           <Badge>Arquivada</Badge>

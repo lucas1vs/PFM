@@ -124,7 +124,7 @@ function ControlStates() {
         {[
           { label: 'Marcado', checked: true, disabled: false },
           { label: 'Desmarcado', checked: false, disabled: false },
-          { label: 'Desativado', checked: true, disabled: true },
+          { label: 'Desabilitado', checked: true, disabled: true },
         ].map(({ label, checked, disabled }) => (
           <div key={label} className="flex items-center gap-3">
             <Checkbox id={`${checkboxId}-${label}`} defaultChecked={checked} disabled={disabled} />

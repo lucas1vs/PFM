@@ -16,8 +16,8 @@ const transactions = [
 export function CardsSection() {
   return (
     <DemoSection
-      title="Cards"
-      description="Dados fictícios. O destaque vem do tamanho do número, não de cores ou sombras."
+      title="Cartões"
+      description="Blocos que agrupam informações, com dados fictícios. O destaque vem do tamanho do número, não de cores ou sombras."
     >
       <div className="grid gap-4 lg:grid-cols-3">
         <div className="flex flex-col gap-4">
