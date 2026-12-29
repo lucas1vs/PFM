@@ -14,7 +14,7 @@ export type ProblemDetails = z.infer<typeof problemDetailsSchema>
 
 /**
  * Título do 400 do `AntiforgeryValidationFilter`. É a única marca que diferencia essa recusa de um 400 de validação;
- * se o texto mudar no backend, a renovação automática do token para de funcionar (o erro continua sendo mostrado).
+ * se o texto mudar no backend, a sessão deixa de ser conferida nessa recusa (o erro continua sendo mostrado).
  */
 const CSRF_REJECTED_TITLE = 'Token CSRF ausente ou inválido.'
 

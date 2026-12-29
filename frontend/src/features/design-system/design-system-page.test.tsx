@@ -1,8 +1,11 @@
 import { screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
-import { expect, it } from 'vitest'
+import { beforeEach, expect, it } from 'vitest'
 
 import { renderApp } from '@/test/render-app'
+import { startFakeApi } from '@/test/server'
+
+beforeEach(() => void startFakeApi())
 
 it('mostra todas as seções pedidas para a referência visual', async () => {
   renderApp('/design-system')
@@ -51,6 +54,8 @@ it('a ação da página aparece no cabeçalho e some ao sair', async () => {
   expect(screen.getByRole('dialog', { name: 'Estornar lançamento?' })).toBeVisible()
   await user.keyboard('{Escape}')
 
-  await user.click(within(screen.getByRole('navigation', { name: 'Principal' })).getByRole('link', { name: 'Início' }))
+  await user.click(
+    within(screen.getByRole('navigation', { name: 'Principal' })).getByRole('link', { name: 'Visão geral' }),
+  )
   await waitFor(() => expect(within(header).queryByRole('button', { name: 'Ação da página' })).toBeNull())
 })

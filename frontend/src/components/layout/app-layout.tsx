@@ -1,18 +1,26 @@
-import { useEffect, useRef, useState } from 'react'
-import { Outlet, ScrollRestoration, useLocation, useMatches } from 'react-router'
+import { useState, type ReactNode } from 'react'
+import { ScrollRestoration } from 'react-router'
 
 import { Sheet, SheetContent, SheetDescription, SheetTitle } from '@/components/ui/sheet'
+import { useFocusOnNavigation } from '@/hooks/use-focus-on-navigation'
 import { useMediaQuery } from '@/hooks/use-media-query'
 
 import { Header } from './header'
 import { PageActionsSlot } from './page-actions'
-import type { PageHandle } from './page-handle'
+import { pageTitle, useCurrentPage } from './page-handle'
+import { PageOutlet } from './page-outlet'
 import { SidebarContent } from './sidebar-content'
 
 /** Igual ao breakpoint `lg` do Tailwind: a partir dele a barra lateral é fixa. */
 const DESKTOP_QUERY = '(min-width: 64rem)'
 
-export function AppLayout({ showDesignSystem }: { showDesignSystem: boolean }) {
+interface AppLayoutProps {
+  showDesignSystem: boolean
+  /** Menu do usuário, no canto do cabeçalho. */
+  userMenu?: ReactNode
+}
+
+export function AppLayout({ showDesignSystem, userMenu }: AppLayoutProps) {
   const [menuOpen, setMenuOpen] = useState(false)
   const [actionsSlot, setActionsSlot] = useState<HTMLElement | null>(null)
   const isDesktop = useMediaQuery(DESKTOP_QUERY)
@@ -21,7 +29,7 @@ export function AppLayout({ showDesignSystem }: { showDesignSystem: boolean }) {
 
   return (
     <div className="flex min-h-dvh">
-      <title>{page.title === '' ? 'PFM' : `${page.title} · PFM`}</title>
+      <title>{pageTitle(page)}</title>
       <a
         href="#conteudo"
         className="fixed top-2 left-2 z-50 -translate-y-16 rounded-md bg-primary-solid px-4 py-2 text-sm font-medium text-primary-foreground focus:translate-y-0"
@@ -44,11 +52,11 @@ export function AppLayout({ showDesignSystem }: { showDesignSystem: boolean }) {
       )}
 
       <div className="flex min-w-0 flex-1 flex-col">
-        <Header page={page} onOpenMenu={() => setMenuOpen(true)} actionsRef={setActionsSlot} />
+        <Header page={page} onOpenMenu={() => setMenuOpen(true)} actionsRef={setActionsSlot} userMenu={userMenu} />
         <main id="conteudo" ref={mainRef} tabIndex={-1} className="flex-1 p-4 outline-none md:p-6 lg:p-8">
           <div className="mx-auto w-full max-w-content">
             <PageActionsSlot value={actionsSlot}>
-              <Outlet />
+              <PageOutlet />
             </PageActionsSlot>
           </div>
         </main>
@@ -56,25 +64,4 @@ export function AppLayout({ showDesignSystem }: { showDesignSystem: boolean }) {
       <ScrollRestoration />
     </div>
   )
-}
-
-/** Título e descrição da rota mais específica que tiver `handle`. */
-function useCurrentPage(): PageHandle {
-  const handle = useMatches().findLast((match) => match.handle !== undefined)?.handle as PageHandle | undefined
-  return handle ?? { title: '' }
-}
-
-/** Ao trocar de página, leva o foco para o conteúdo, para o leitor de tela e o teclado continuarem dali. */
-function useFocusOnNavigation() {
-  const { pathname } = useLocation()
-  const mainRef = useRef<HTMLElement>(null)
-  const previousPath = useRef(pathname)
-
-  useEffect(() => {
-    if (previousPath.current === pathname) return
-    previousPath.current = pathname
-    mainRef.current?.focus({ preventScroll: true })
-  }, [pathname])
-
-  return mainRef
 }

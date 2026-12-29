@@ -43,6 +43,12 @@ export interface ApiClient {
   post: WriteMethod
   put: WriteMethod
   patch: WriteMethod
+  delete: WriteMethod
+  /**
+   * Informa de quem são os dados na tela (`null` sem sessão). Toda escrita sai com um token emitido para esse usuário;
+   * se o cookie já for de outra conta, ela nem é enviada.
+   */
+  bindUser(userId: string | null): void
 }
 
 interface ApiClientConfig {
@@ -50,7 +56,8 @@ interface ApiClientConfig {
   timeoutMs?: number
 }
 
-type Method = 'GET' | 'POST' | 'PUT' | 'PATCH'
+type Method = 'GET' | 'POST' | 'PUT' | 'PATCH' | 'DELETE'
+
 /** Resposta já lida por inteiro: conexão que cai no meio do corpo também passa pelo tratamento do `send`. */
 export interface ApiResponse {
   ok: boolean
@@ -65,12 +72,23 @@ const CSRF_HEADER = 'X-CSRF-TOKEN'
 const DEFAULT_TIMEOUT_MS = 30_000
 
 const csrfResponseSchema = z.object({ token: z.string().min(1) })
+const currentUserSchema = z.object({ id: z.string() })
 
 export function createApiClient({ baseUrl, timeoutMs = DEFAULT_TIMEOUT_MS }: ApiClientConfig): ApiClient {
+  let boundUserId: string | null = null
+
+  /**
+   * A API só aceita o token junto com a sessão do usuário para quem ele foi emitido. Conferindo de quem é a sessão
+   * depois de recebê-lo, e antes de usá-lo, sabe-se que o token é do usuário desta tela. Se o cookie mudar depois disso,
+   * é a própria API que recusa a escrita: não sobra intervalo em que os dados de um caiam na conta de outro.
+   */
   const csrf = createCsrfTokenStore(async () => {
+    const userId = boundUserId
     const response = await send('GET', '/auth/csrf', {})
     if (!response.ok) throw toApiError(response, parseProblemDetails(response.text))
-    return parseBody(response, csrfResponseSchema).token
+    const { token } = parseBody(response, csrfResponseSchema)
+    if (userId !== null) await ensureCookieBelongsTo(userId)
+    return token
   })
 
   async function send(method: Method, path: ApiPath, options: WriteOptions, csrfToken?: string): Promise<ApiResponse> {
@@ -108,21 +126,41 @@ export function createApiClient({ baseUrl, timeoutMs = DEFAULT_TIMEOUT_MS }: Api
     return parseBody(response, options.schema)
   }
 
+  /** O cookie é o mesmo em todas as abas: outra conta pode ter entrado sem esta tela saber. */
+  async function ensureCookieBelongsTo(userId: string) {
+    const response = await send('GET', '/auth/me', {})
+    if (!response.ok) throw toApiError(response, parseProblemDetails(response.text))
+    if (parseBody(response, currentUserSchema).id !== userId) {
+      throw new ApiError({
+        kind: 'session-changed',
+        message: 'Outra conta entrou neste navegador. A operação não foi feita.',
+      })
+    }
+  }
+
+  /**
+   * Uma escrita é enviada no máximo uma vez. Se o token for recusado, a sessão pode ter terminado ou ser de outra conta,
+   * e quem decide se repete é o usuário, já vendo a tela atualizada: aqui só se descarta o token.
+   */
   async function write(method: Method, path: ApiPath, options: InternalOptions = {}) {
     try {
-      const token = await csrf.get()
+      const token = await csrf.get().catch((error: unknown) => {
+        // Sem token, a escrita não sai: esta falha de rede não deixa dúvida se algo foi gravado.
+        throw error instanceof ApiError ? error.asNotExecuted() : error
+      })
       const response = await send(method, path, options, token)
       if (response.ok) return parseBody(response, options.schema)
 
       const problem = parseProblemDetails(response.text)
       if (!isCsrfRejection(response.status, problem)) throw toApiError(response, problem)
 
-      // Token vencido (a sessão terminou ou mudou em outra aba). Repetir é seguro, mesmo em escrita: a API recusa
-      // antes de executar a operação. Só uma vez, para não entrar em laço.
       await csrf.invalidateIfCurrent(token)
-      const retry = await send(method, path, options, await csrf.get())
-      if (!retry.ok) throw toApiError(retry, parseProblemDetails(retry.text))
-      return parseBody(retry, options.schema)
+      throw new ApiError({
+        kind: 'csrf-rejected',
+        status: response.status,
+        notExecuted: true,
+        message: 'Por segurança, a operação não foi feita. Confira os dados e tente de novo.',
+      })
     } finally {
       if (options.changesSession) csrf.invalidate()
     }
@@ -137,6 +175,12 @@ export function createApiClient({ baseUrl, timeoutMs = DEFAULT_TIMEOUT_MS }: Api
     post: writeMethod('POST'),
     put: writeMethod('PUT'),
     patch: writeMethod('PATCH'),
+    delete: writeMethod('DELETE'),
+    bindUser: (userId) => {
+      if (userId === boundUserId) return
+      boundUserId = userId
+      csrf.invalidate()
+    },
   }
 }
 

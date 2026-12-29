@@ -6,6 +6,7 @@ import { cn } from '@/lib/utils'
 
 export const Select = SelectPrimitive.Root
 export const SelectValue = SelectPrimitive.Value
+export const SelectGroup = SelectPrimitive.Group
 
 export function SelectTrigger({ className, children, ...props }: ComponentProps<typeof SelectPrimitive.Trigger>) {
   return (
@@ -39,6 +40,15 @@ export function SelectContent({ className, children, ...props }: ComponentProps<
         <SelectPrimitive.Viewport className="p-1">{children}</SelectPrimitive.Viewport>
       </SelectPrimitive.Content>
     </SelectPrimitive.Portal>
+  )
+}
+
+export function SelectLabel({ className, ...props }: ComponentProps<typeof SelectPrimitive.Label>) {
+  return (
+    <SelectPrimitive.Label
+      className={cn('px-3 pt-3 pb-1 text-xs font-medium text-foreground-secondary', className)}
+      {...props}
+    />
   )
 }
 

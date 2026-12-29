@@ -1,7 +1,8 @@
 import { http, HttpResponse, type HttpResponseResolver } from 'msw'
-import { setupServer } from 'msw/node'
-import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 import { z } from 'zod'
+
+import { server } from '@/test/server'
 
 import { ApiError } from './api-error'
 import { createApiClient } from './client'
@@ -23,14 +24,10 @@ const problem = (status: number, body: Record<string, unknown> = {}, headers: Re
     { status, headers: { 'Content-Type': 'application/problem+json', ...headers } },
   )
 
-const server = setupServer()
 /** Tokens entregues por GET /auth/csrf, na ordem: token-1, token-2... */
 let tokensIssued = 0
 
-beforeAll(() => server.listen({ onUnhandledFrame: 'error' }))
-afterAll(() => server.close())
 afterEach(() => {
-  server.resetHandlers()
   tokensIssued = 0
 })
 
@@ -117,30 +114,33 @@ describe('leitura', () => {
 })
 
 describe('escrita', () => {
-  it.each(['post', 'put', 'patch'] as const)('%s envia o corpo em JSON, os cookies e o token CSRF', async (method) => {
-    const fetchSpy = spyOnFetch()
-    const received = vi.fn()
-    const api = setup(
-      http[method]('*/api/v1/budgets/2026-12', async ({ request }) => {
-        received({
-          token: request.headers.get('X-CSRF-TOKEN'),
-          contentType: request.headers.get('Content-Type'),
-          body: await request.json(),
-        })
-        return new HttpResponse(null, { status: 204 })
-      }),
-    )
+  it.each(['post', 'put', 'patch', 'delete'] as const)(
+    '%s envia o corpo em JSON, os cookies e o token CSRF',
+    async (method) => {
+      const fetchSpy = spyOnFetch()
+      const received = vi.fn()
+      const api = setup(
+        http[method]('*/api/v1/budgets/2026-12', async ({ request }) => {
+          received({
+            token: request.headers.get('X-CSRF-TOKEN'),
+            contentType: request.headers.get('Content-Type'),
+            body: await request.json(),
+          })
+          return new HttpResponse(null, { status: 204 })
+        }),
+      )
 
-    await expect(api[method]('/budgets/2026-12', { body: { amount: 10.5 } })).resolves.toBeUndefined()
+      await expect(api[method]('/budgets/2026-12', { body: { amount: 10.5 } })).resolves.toBeUndefined()
 
-    expect(received).toHaveBeenCalledExactlyOnceWith({
-      token: 'token-1',
-      contentType: 'application/json',
-      body: { amount: 10.5 },
-    })
-    // A busca do token e a escrita: as duas precisam dos cookies.
-    expect(fetchSpy.mock.calls.map(([, init]) => init?.credentials)).toEqual(['include', 'include'])
-  })
+      expect(received).toHaveBeenCalledExactlyOnceWith({
+        token: 'token-1',
+        contentType: 'application/json',
+        body: { amount: 10.5 },
+      })
+      // A busca do token e a escrita: as duas precisam dos cookies.
+      expect(fetchSpy.mock.calls.map(([, init]) => init?.credentials)).toEqual(['include', 'include'])
+    },
+  )
 
   it('aceita rota que responde com ou sem corpo, como o login (202 ou 204)', async () => {
     const schema = z.object({ requiresCode: z.boolean() }).optional()
@@ -187,44 +187,38 @@ describe('token CSRF', () => {
     expect(sent).toEqual(['token-2'])
   })
 
-  it('vencido é renovado, e a requisição é repetida uma vez com o mesmo corpo', async () => {
-    const attempts: unknown[] = []
-    const api = setup(
-      http.post('*/api/v1/transactions', async ({ request }) => {
-        const token = request.headers.get('X-CSRF-TOKEN')
-        attempts.push([token, await request.json()])
-        return token === 'token-1' ? csrfRejection() : ok()
-      }),
-    )
+  it.each(['post', 'put', 'patch', 'delete'] as const)(
+    '%s recusado por CSRF não é repetido: vira um erro próprio, e só outra chamada usa um token novo',
+    async (method) => {
+      const attempts: (string | null)[] = []
+      const api = setup(
+        http[method]('*/api/v1/transactions', ({ request }) => {
+          const token = request.headers.get('X-CSRF-TOKEN')
+          attempts.push(token)
+          return token === 'token-1' ? csrfRejection() : ok()
+        }),
+      )
 
-    await api.post('/transactions', { body: { amount: 10 } })
+      const error = await errorOf(api[method]('/transactions'))
 
-    expect(attempts).toEqual([
-      ['token-1', { amount: 10 }],
-      ['token-2', { amount: 10 }],
-    ])
-  })
+      expect(error).toMatchObject({ kind: 'csrf-rejected', status: 400, notExecuted: true })
+      expect(attempts).toEqual(['token-1'])
+      // Nem um token novo é buscado sem que o usuário peça outra vez.
+      expect(tokensIssued).toBe(1)
 
-  it('vencido em várias escritas ao mesmo tempo é renovado uma vez só', async () => {
-    const api = setup(
-      http.post('*/api/v1/transactions', ({ request }) =>
-        request.headers.get('X-CSRF-TOKEN') === 'token-1' ? csrfRejection() : ok(),
-      ),
-    )
+      await api[method]('/transactions')
+      expect(attempts).toEqual(['token-1', 'token-2'])
+    },
+  )
 
-    await Promise.all([api.post('/transactions'), api.post('/transactions'), api.post('/transactions')])
-
-    expect(tokensIssued).toBe(2)
-  })
-
-  it('recusado de novo vira erro, sem repetir para sempre', async () => {
+  it('recusado em várias escritas ao mesmo tempo: cada uma sai uma vez só', async () => {
     const attempt = vi.fn(csrfRejection)
     const api = setup(http.post('*/api/v1/transactions', attempt))
 
-    const error = await errorOf(api.post('/transactions'))
+    await Promise.all([1, 2, 3].map(() => errorOf(api.post('/transactions'))))
 
-    expect(error.status).toBe(400)
-    expect(attempt).toHaveBeenCalledTimes(2)
+    expect(attempt).toHaveBeenCalledTimes(3)
+    expect(tokensIssued).toBe(1)
   })
 
   it('não repete a escrita em outros erros, nem num 400 de validação', async () => {
@@ -248,6 +242,109 @@ describe('token CSRF', () => {
     expect(attempt).not.toHaveBeenCalled()
 
     await expect(api.post('/transactions')).resolves.toBeUndefined()
+  })
+
+  describe('com um usuário na tela', () => {
+    const me = (id: string) => http.get('*/api/v1/auth/me', () => HttpResponse.json({ id }))
+
+    it('só é usado depois de a API confirmar que a sessão é dele, uma vez por token', async () => {
+      const order: string[] = []
+      const api = setup(
+        http.get('*/api/v1/auth/me', () => {
+          order.push('de quem é a sessão')
+          return HttpResponse.json({ id: 'ana' })
+        }),
+        http.post('*/api/v1/transactions', () => {
+          order.push('escrita')
+          return ok()
+        }),
+      )
+      api.bindUser('ana')
+
+      await api.post('/transactions')
+      await api.post('/transactions')
+
+      expect(order).toEqual(['de quem é a sessão', 'escrita', 'escrita'])
+    })
+
+    it('se outra conta entrou antes da escrita, ela nem é enviada', async () => {
+      const attempt = vi.fn(ok)
+      const api = setup(http.post('*/api/v1/transactions', attempt), me('bia'))
+      api.bindUser('ana')
+
+      const error = await errorOf(api.post('/transactions', { body: { amount: 10 } }))
+
+      expect(error).toMatchObject({ kind: 'session-changed', notExecuted: true })
+      expect(attempt).not.toHaveBeenCalled()
+    })
+
+    it('se outra conta entrar entre a conferência e a escrita, a API recusa o token, e nada é reenviado', async () => {
+      // O cookie muda logo depois de `/auth/me` responder. A API confere o token contra o dono do cookie.
+      let cookieOwner = 'ana'
+      const saved: string[] = []
+      const attempt = vi.fn()
+      const api = setup(
+        http.get('*/api/v1/auth/csrf', () => HttpResponse.json({ token: `token-de-${cookieOwner}` })),
+        http.get('*/api/v1/auth/me', () => {
+          const response = HttpResponse.json({ id: cookieOwner })
+          cookieOwner = 'bia'
+          return response
+        }),
+        http.post('*/api/v1/transactions', ({ request }) => {
+          attempt()
+          if (request.headers.get('X-CSRF-TOKEN') !== `token-de-${cookieOwner}`) return csrfRejection()
+          saved.push(cookieOwner)
+          return ok()
+        }),
+      )
+      api.bindUser('ana')
+
+      const first = await errorOf(api.post('/transactions'))
+      // Mesmo que ela insista antes de a tela ser atualizada.
+      const second = await errorOf(api.post('/transactions'))
+
+      expect([first.kind, second.kind]).toEqual(['csrf-rejected', 'session-changed'])
+      expect(attempt).toHaveBeenCalledTimes(1)
+      expect(saved).toEqual([])
+    })
+
+    it('com a sessão encerrada, o erro é o 401, e a escrita não é enviada', async () => {
+      const attempt = vi.fn(ok)
+      const api = setup(
+        http.post('*/api/v1/transactions', attempt),
+        http.get('*/api/v1/auth/me', () => problem(401)),
+      )
+      api.bindUser('ana')
+
+      const error = await errorOf(api.post('/transactions'))
+
+      expect(error.status).toBe(401)
+      expect(attempt).not.toHaveBeenCalled()
+    })
+
+    it('com falha de rede ao conferir a sessão, a escrita não é enviada, e isso fica claro no erro', async () => {
+      const attempt = vi.fn(ok)
+      const api = setup(
+        http.post('*/api/v1/transactions', attempt),
+        http.get('*/api/v1/auth/me', () => HttpResponse.error()),
+      )
+      api.bindUser('ana')
+
+      const error = await errorOf(api.post('/transactions'))
+
+      expect(error).toMatchObject({ kind: 'network', notExecuted: true })
+      expect(attempt).not.toHaveBeenCalled()
+    })
+
+    it('é descartado quando a tela passa a ser de outra pessoa', async () => {
+      const api = setup(http.post('*/api/v1/transactions', ok), me('bia'))
+      await api.post('/transactions')
+
+      api.bindUser('bia')
+      await api.post('/transactions')
+
+      expect(tokensIssued).toBe(2)
+    })
   })
 
   it('nunca é gravado no navegador', async () => {

@@ -1,8 +1,10 @@
 import '@testing-library/jest-dom/vitest'
 
 import { cleanup, configure } from '@testing-library/react'
-import { afterEach, beforeEach } from 'vitest'
+import { toast } from 'sonner'
+import { afterAll, afterEach, beforeAll, beforeEach } from 'vitest'
 
+import { server } from './server'
 import { setViewport } from './viewport'
 
 // O primeiro teste que abre uma página carregada sob demanda espera o Vitest compilá-la, o que passa do limite padrão
@@ -20,5 +22,12 @@ Element.prototype.hasPointerCapture = () => false
 Element.prototype.releasePointerCapture = () => {}
 window.scrollTo = () => {}
 
+beforeAll(() => server.listen({ onUnhandledFrame: 'error' }))
 beforeEach(() => setViewport('desktop'))
-afterEach(cleanup)
+afterEach(() => {
+  cleanup()
+  // Os avisos ficam numa lista global do sonner, e apareceriam no teste seguinte.
+  toast.dismiss()
+  server.resetHandlers()
+})
+afterAll(() => server.close())

@@ -15,7 +15,7 @@ export default defineConfig({
   // Sem novas tentativas: teste instável tem que aparecer e ser corrigido.
   retries: 0,
   reporter: isCI ? [['list'], ['html', { open: 'never' }]] : 'list',
-  use: { baseURL, trace: 'retain-on-failure' },
+  use: { baseURL, locale: 'pt-BR', trace: 'retain-on-failure' },
   projects: [
     { name: 'desktop', use: { ...browser, viewport: { width: 1440, height: 900 } } },
     { name: 'tablet', use: { ...browser, viewport: { width: 768, height: 1024 } } },

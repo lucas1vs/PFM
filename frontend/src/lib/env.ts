@@ -1,3 +1,6 @@
+// Antes de validar: na divisão do pacote, este módulo pode rodar antes do main.tsx.
+import './zod-config'
+
 import { z } from 'zod'
 
 const envSchema = z.object({

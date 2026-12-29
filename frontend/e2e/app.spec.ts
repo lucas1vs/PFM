@@ -1,33 +1,14 @@
-import AxeBuilder from '@axe-core/playwright'
-import { expect, test as base, type Page } from '@playwright/test'
+import { expect } from '@playwright/test'
 
-/** Todo teste falha também com erro no console, o que inclui recurso bloqueado pela CSP. */
-const test = base.extend<{ consoleErrors: undefined }>({
-  consoleErrors: [
-    async ({ page }, use) => {
-      const errors: string[] = []
-      page.on('console', (message) => {
-        if (message.type() === 'error') errors.push(message.text())
-      })
-      page.on('pageerror', (error) => errors.push(error.message))
-      await use(undefined)
-      expect(errors).toEqual([])
-    },
-    { auto: true },
-  ],
+import { expectSoundPage, goTo, heading, isDesktop, openMenu, test } from './fixtures'
+
+test.beforeEach(({ api }) => {
+  api.state.session = api.ana
 })
-
-const heading = (page: Page, name: string) => page.getByRole('heading', { level: 1, name })
-const isDesktop = (page: Page) => (page.viewportSize()?.width ?? 0) >= 1024
-
-async function openMenu(page: Page) {
-  if (!isDesktop(page)) await page.getByRole('button', { name: 'Abrir menu' }).click()
-  return page.getByRole('navigation', { name: 'Principal' })
-}
 
 test('navega pelo menu e com o botão voltar do navegador', async ({ page }) => {
   await page.goto('/')
-  await expect(heading(page, 'Início')).toBeVisible()
+  await expect(heading(page, 'Visão geral')).toBeVisible()
 
   const menu = await openMenu(page)
   await menu.getByRole('link', { name: 'Design System' }).click()
@@ -36,7 +17,7 @@ test('navega pelo menu e com o botão voltar do navegador', async ({ page }) => 
   await expect(page.getByRole('dialog')).toHaveCount(0)
 
   await page.goBack()
-  await expect(heading(page, 'Início')).toBeVisible()
+  await expect(heading(page, 'Visão geral')).toBeVisible()
 })
 
 test('endereço aberto direto e endereço desconhecido funcionam', async ({ page }) => {
@@ -49,7 +30,7 @@ test('endereço aberto direto e endereço desconhecido funcionam', async ({ page
 
 test('tema escuro, Inter e medidas do layout estão aplicados', async ({ page }) => {
   await page.goto('/')
-  await expect(heading(page, 'Início')).toBeVisible()
+  await expect(heading(page, 'Visão geral')).toBeVisible()
 
   await expect(page.locator('body')).toHaveCSS('background-color', 'rgb(11, 18, 32)')
   await expect(page.locator('body')).toHaveCSS('color', 'rgb(241, 245, 249)')
@@ -91,36 +72,26 @@ for (const path of ['/', '/design-system', '/nao-existe']) {
   test(`${path} não tem rolagem horizontal nem problema de acessibilidade`, async ({ page }) => {
     await page.goto(path)
     await expect(page.getByRole('main')).not.toBeEmpty()
-    await expect(page.getByRole('status', { name: 'Carregando a página' })).toHaveCount(0)
+    await expect(page.getByText('Carregando a página')).toHaveCount(0)
 
-    const overflow = await page.evaluate(
-      () => document.documentElement.scrollWidth - document.documentElement.clientWidth,
-    )
-    expect(overflow).toBe(0)
-
-    const { violations } = await new AxeBuilder({ page }).analyze()
-    expect(violations.map(({ id, nodes }) => ({ id, targets: nodes.map((node) => node.target) }))).toEqual([])
+    await expectSoundPage(page)
   })
 }
 
 test('menu, modal e lista abertos também são acessíveis', async ({ page }) => {
   await page.goto('/design-system')
-  const analyze = async () =>
-    (await new AxeBuilder({ page }).analyze()).violations.map(({ id, nodes }) => [id, nodes.length])
 
   if (!isDesktop(page)) {
     await openMenu(page)
     await expect(page.getByRole('dialog', { name: 'Menu' })).toBeVisible()
-    await page.waitForTimeout(300)
-    expect(await analyze()).toEqual([])
+    await expectSoundPage(page)
     await page.keyboard.press('Escape')
     await expect(page.getByRole('button', { name: 'Abrir menu' })).toBeFocused()
   }
 
   await page.getByRole('button', { name: 'Abrir modal' }).click()
   await expect(page.getByRole('dialog', { name: 'Estornar lançamento?' })).toBeInViewport({ ratio: 1 })
-  await page.waitForTimeout(300)
-  expect(await analyze()).toEqual([])
+  await expectSoundPage(page)
   await page.keyboard.press('Escape')
   await expect(page.getByRole('button', { name: 'Abrir modal' })).toBeFocused()
 
@@ -131,7 +102,7 @@ test('menu, modal e lista abertos também são acessíveis', async ({ page }) =>
 
 test('teclado: o primeiro Tab leva ao atalho para o conteúdo', async ({ page }) => {
   await page.goto('/')
-  await expect(heading(page, 'Início')).toBeVisible()
+  await expect(heading(page, 'Visão geral')).toBeVisible()
 
   await page.keyboard.press('Tab')
   const skipLink = page.getByRole('link', { name: 'Pular para o conteúdo' })
@@ -139,4 +110,42 @@ test('teclado: o primeiro Tab leva ao atalho para o conteúdo', async ({ page })
   await expect(skipLink).toBeInViewport()
   await page.keyboard.press('Enter')
   await expect(page.getByRole('main')).toBeFocused()
+})
+
+test.describe('o código de cada página só é baixado quando ela é aberta', () => {
+  const pageScript = /\/assets\/categories-page-.*\.js$/
+
+  test('até chegar, aparece o carregamento, com o menu no lugar', async ({ page }) => {
+    let release = () => {}
+    const released = new Promise<void>((resolve) => (release = resolve))
+    await page.route(pageScript, async (route) => {
+      await released
+      await route.continue()
+    })
+    await page.goto('/')
+    await (await openMenu(page)).getByRole('link', { name: 'Categorias' }).click()
+
+    await expect(page.getByText('Carregando a página')).toBeVisible()
+    await expect(page.getByRole('banner')).toBeVisible()
+    release()
+    await expect(heading(page, 'Categorias')).toBeVisible()
+    await expect(page.getByRole('button', { name: 'Nova categoria' })).toBeVisible()
+  })
+
+  test.describe('se não chegar', () => {
+    // O navegador registra no console o arquivo que não baixou: aqui isso é o esperado.
+    test.use({ consoleErrors: undefined })
+
+    test('dá para recarregar', async ({ page }) => {
+      await page.route(pageScript, (route) => route.abort())
+      await page.goto('/')
+      await (await openMenu(page)).getByRole('link', { name: 'Categorias' }).click()
+      await expect(page.getByText('Não foi possível abrir esta página')).toBeVisible()
+
+      await page.unroute(pageScript)
+      await page.getByRole('button', { name: 'Recarregar' }).click()
+      await expect(page.getByRole('button', { name: 'Nova categoria' })).toBeVisible()
+      await goTo(page, 'Fontes financeiras')
+    })
+  })
 })
