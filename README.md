@@ -85,7 +85,7 @@ Cookie de sessão com ASP.NET Core Identity, pensado para o front web no mesmo d
 - **Códigos por e-mail:** 6 dígitos, gerados pelo próprio Identity (TOTP ligado ao `SecurityStamp`, sem tabela de códigos), válidos por poucos minutos. Errar o código conta para o bloqueio.
 - **Cookies** (todos HttpOnly, Secure, SameSite=Strict, Path=/, sem Domain):
   - `__Host-pfm`: sessão de 30 minutos renovada com o uso; sem "lembrar de mim";
-  - `__Host-pfm-2fa`: login pendente (senha certa, esperando o código), 5 minutos;
+  - `__Host-pfm-2fa`: login pendente (senha certa, esperando o código), 5 minutos; deixa de valer se a senha mudar ou houver logout;
   - `__Host-pfm-device`: "confiar neste dispositivo" (`rememberDevice: true`), 30 dias sem pedir código.
 - **CSRF:** todo `POST/PUT/PATCH/DELETE` exige o header `X-CSRF-TOKEN`. O token é ligado ao usuário, então o front deve chamar `GET /csrf` **ao abrir, depois do login (verify) e depois do logout**. Sem token válido → `400`.
 - **Senha:** 8 a 128 caracteres, com maiúscula, minúscula, número e caractere especial, e fora das listas de senhas vazadas (abaixo). A regra é a mesma no cadastro, na recuperação e na troca.
@@ -129,9 +129,9 @@ A senha nova (cadastro, recuperação e troca) é conferida no [Have I Been Pwne
 
 Nenhuma requisição espera o SMTP. A mensagem é gravada na tabela `EmailOutbox` no **mesmo `SaveChanges`** da operação (não existe usuário cadastrado sem o e-mail registrado, nem o contrário), e um `BackgroundService` envia.
 
-- **O que fica gravado:** destinatário, tipo do e-mail e situação; na recuperação de senha, também o SHA-256 do `SecurityStamp` no momento do pedido (`SecurityVersion`), para reconhecer se a conta mudou. **Código e token nunca são gravados**: são gerados na hora do envio.
+- **O que fica gravado:** destinatário, tipo do e-mail e situação; na recuperação de senha e no código de login, também o SHA-256 do `SecurityStamp` no momento do pedido (`SecurityVersion`), para reconhecer se a conta mudou. **Código e token nunca são gravados**: são gerados na hora do envio.
 - **Estados:** `Pending` (esperando) → `Processing` (um worker reservou) → `Sent` ou `Failed` (finais). Falha temporária volta para `Pending`.
-- **Novas tentativas:** até 8, com espera que dobra de 30 s até 30 min. Recusa definitiva do servidor (ex.: endereço inexistente) vai direto para `Failed`. E-mail que perdeu a utilidade também: o código de login vence em 5 minutos, e o de recuperação, em 30 ou assim que o `SecurityStamp` mudar (`LastError` = `NotApplicable`).
+- **Novas tentativas:** até 8, com espera que dobra de 30 s até 30 min. Recusa definitiva do servidor (ex.: endereço inexistente) vai direto para `Failed`. E-mail que perdeu a utilidade também: o código de login vence em 5 minutos, e o de recuperação, em 30; os dois também são descartados assim que o `SecurityStamp` mudar (`LastError` = `NotApplicable`).
 - **Queda no meio do envio:** a reserva vale por 5 minutos. Se o processo cair, a mensagem volta a ser enviada quando o prazo acaba, sem ação manual.
 - **Concorrência:** a reserva é conferida por `rowversion`. Se dois workers disputarem a mesma mensagem, o banco só aceita um.
 - **Retenção:** `Sent` e `Failed` são apagadas 7 dias depois de finalizadas; pendentes, nunca. Apagar o usuário apaga as mensagens dele.
@@ -599,7 +599,6 @@ Ao reiniciar: sessões, dispositivos confiáveis e e-mails pendentes são mantid
 - **Uma instância só.** O limite de reenvio por usuário e o de requisições por IP ficam em memória: com várias instâncias, cada uma contaria separado. A Outbox já suporta mais de um worker, e as chaves podem ser compartilhadas.
 - **E-mail pode chegar duplicado** numa queda entre o aceite do SMTP e a gravação no banco (ver "Outbox de e-mails"). A cópia vai para o mesmo dono, com um código ou token novo.
 - **Sem limite de requisições geral** para rotas autenticadas; só as de autenticação têm limite.
-- **Login pendente** (senha certa, esperando o código) sobrevive até 5 minutos a uma troca de senha, mas ainda exige um código novo, enviado ao e-mail do dono.
 
 ### Riscos aceitos
 

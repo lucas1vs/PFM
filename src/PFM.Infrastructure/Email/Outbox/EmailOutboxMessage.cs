@@ -49,8 +49,8 @@ internal sealed class EmailOutboxMessage
     public DateTimeOffset CreatedAt { get; private set; }
 
     /// <summary>
-    /// Estado de segurança da conta no pedido (<see cref="AccountSecurityVersion"/>). Só na recuperação de senha: se a conta
-    /// mudou desde então, a mensagem é descartada em vez de gerar um token novo.
+    /// Estado de segurança da conta no pedido (<see cref="AccountSecurityVersion"/>). Só na recuperação de senha e no código de login: se a conta
+    /// mudou desde então, a mensagem é descartada em vez de gerar uma credencial nova.
     /// </summary>
     public string? SecurityVersion { get; private set; }
 

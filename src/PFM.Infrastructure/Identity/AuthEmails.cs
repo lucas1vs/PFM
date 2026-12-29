@@ -60,6 +60,12 @@ internal static class AuthEmails
         code: null,
         "Se não foi você, nenhuma ação é necessária: a sua conta não foi alterada.");
 
+    /// <summary>
+    /// E-mails com uma credencial que só vale para o estado de segurança em que a conta estava no pedido
+    /// (<see cref="AccountSecurityVersion"/>): se ela mudou, a mensagem é descartada.
+    /// </summary>
+    public static bool IsBoundToSecurityVersion(string purpose) => purpose is PasswordResetPurpose or LoginCodePurpose;
+
     /// <summary>O token vai só no texto, para copiar e colar: é longo demais para o destaque dos códigos de 6 dígitos.</summary>
     public static EmailMessage PasswordReset(string to, string name, string token)
     {
