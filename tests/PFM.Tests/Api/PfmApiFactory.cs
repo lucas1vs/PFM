@@ -1,5 +1,9 @@
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Mvc.Testing;
+using Microsoft.AspNetCore.TestHost;
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Hosting;
+using PFM.Infrastructure.Email.Outbox;
 
 namespace PFM.Tests.Api;
 
@@ -11,7 +15,7 @@ namespace PFM.Tests.Api;
 public sealed class PfmApiFactory : WebApplicationFactory<Program>
 {
     public const string FakeConnectionString =
-        "Server=localhost,1;Database=PFM_Tests_Fake;User Id=fake;Password=fake;TrustServerCertificate=True";
+        "Server=localhost,1;Database=PFM_Tests_Fake;User Id=pfm_app;Password=fake;TrustServerCertificate=True";
 
     /// <summary>Chave fictícia do hash de e-mails nos logs (só para testes).</summary>
     public const string TestEmailHashKey = "chave-de-teste-do-hash-de-email-0123456789";
@@ -21,7 +25,12 @@ public sealed class PfmApiFactory : WebApplicationFactory<Program>
         builder.UseEnvironment("Development");
         builder.UseSetting("ConnectionStrings:DefaultConnection", FakeConnectionString);
         ApplyRequiredTestSettings(builder);
+        builder.ConfigureTestServices(RemoveEmailWorker);
     }
+
+    /// <summary>Sem o worker da Outbox: aqui não há banco, e nos testes de API a entrega é feita na hora certa pelo próprio teste.</summary>
+    internal static void RemoveEmailWorker(IServiceCollection services) => services.Remove(services.Single(d =>
+        d.ServiceType == typeof(IHostedService) && d.ImplementationType == typeof(EmailOutboxWorker)));
 
     /// <summary>
     /// Configuração obrigatória (validada na inicialização) com valores de teste, para os testes não dependerem

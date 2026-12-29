@@ -1,23 +1,27 @@
 using System.Net;
-using Microsoft.AspNetCore.DataProtection;
 using Microsoft.AspNetCore.HttpOverrides;
+using Microsoft.Data.SqlClient;
 using Microsoft.Extensions.Options;
+using PFM.Infrastructure;
 
 namespace PFM.API.Hosting;
 
 /// <summary>
-/// Preparação para publicar a API: proxy reverso (Forwarded Headers), Data Protection e hosts permitidos.
+/// Preparação para publicar a API: proxy reverso (Forwarded Headers), login do banco, hosts permitidos e Data Protection.
 /// Em Development, sem configuração, nada muda.
 /// </summary>
 public static class DeploymentSetup
 {
     public const string KnownProxiesSection = "ForwardedHeaders:KnownProxies";
-    public const string DataProtectionApplicationName = "PFM";
+
+    /// <summary>Único login aceito fora de Development (ver scripts/sql/create-app-logins.sql).</summary>
+    public const string ApplicationLogin = "pfm_app";
 
     public static IServiceCollection AddDeploymentSettings(
         this IServiceCollection services, IConfiguration configuration, IHostEnvironment environment)
     {
         EnsureAllowedHostsIsRestricted(configuration["AllowedHosts"], environment);
+        EnsureDatabaseLoginIsRestricted(configuration.GetConnectionString(DependencyInjection.ConnectionStringName), environment);
 
         var knownProxies = ParseKnownProxies(configuration.GetSection(KnownProxiesSection).Get<string[]>());
         services.Configure<ForwardedHeadersOptions>(options =>
@@ -34,11 +38,41 @@ public static class DeploymentSetup
             }
         });
 
-        // O nome fixo isola as chaves da aplicação e não depende da pasta em que ela roda.
-        // Em produção as chaves também precisam ficar em volume persistente e protegidas (ver README).
-        services.AddDataProtection().SetApplicationName(DataProtectionApplicationName);
+        return services.AddPersistentDataProtection(configuration, environment, TimeProvider.System);
+    }
 
-        return services;
+    /// <summary>
+    /// Fora de Development, a API só sobe com o login <see cref="ApplicationLogin"/>. O nome não prova que ele tem só as
+    /// permissões mínimas: quem garante isso é o script que cria o login. As mensagens não repetem nada da connection string.
+    /// </summary>
+    public static void EnsureDatabaseLoginIsRestricted(string? connectionString, IHostEnvironment environment)
+    {
+        if (environment.IsDevelopment())
+        {
+            return;
+        }
+
+        SqlConnectionStringBuilder settings;
+        try
+        {
+            settings = new SqlConnectionStringBuilder(connectionString);
+        }
+        catch (Exception ex) when (ex is ArgumentException or FormatException)
+        {
+            // Sem a exceção original: uma senha com ';' fora de aspas é lida como outra opção, e o erro mostraria um pedaço dela.
+            throw new InvalidOperationException(
+                $"A connection string '{DependencyInjection.ConnectionStringName}' é inválida. Senha com ';' ou aspas precisa vir entre aspas.");
+        }
+
+        // Com autenticação do Windows ou do Entra ID, o User Id não é o login SQL que vai abrir a conexão.
+        var usesSqlLogin = !settings.IntegratedSecurity
+            && settings.Authentication is (SqlAuthenticationMethod.NotSpecified or SqlAuthenticationMethod.SqlPassword);
+        if (!usesSqlLogin || !string.Equals(settings.UserID, ApplicationLogin, StringComparison.OrdinalIgnoreCase))
+        {
+            throw new InvalidOperationException(
+                $"Em '{environment.EnvironmentName}', a API só aceita o login SQL '{ApplicationLogin}', que só lê e grava dados. " +
+                $"Ajuste a connection string '{DependencyInjection.ConnectionStringName}'.");
+        }
     }
 
     /// <summary>

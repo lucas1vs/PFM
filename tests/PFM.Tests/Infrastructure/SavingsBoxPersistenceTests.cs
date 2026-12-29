@@ -240,16 +240,8 @@ public sealed class SavingsBoxPersistenceTests(SqlServerFixture database)
 
     private static Task<int> ScalarAsync(AppDbContext admin, string sql) => admin.Database.SqlQueryRaw<int>(sql).SingleAsync();
 
-    private static string ReleaseScript()
-    {
-        var folder = new DirectoryInfo(AppContext.BaseDirectory);
-        while (!File.Exists(Path.Combine(folder!.FullName, "PFM.slnx")))
-        {
-            folder = folder.Parent;
-        }
-
-        return Path.Combine(folder.FullName, "scripts", "sql", "release-savings-boxes.sql");
-    }
+    private static string ReleaseScript() =>
+        Path.Combine(SqlServerFixture.RepositoryRoot(), "scripts", "sql", "release-savings-boxes.sql");
 
     private async Task AssertRefusedAsync(Guid userId, string constraint, object entity, params object[] others)
     {

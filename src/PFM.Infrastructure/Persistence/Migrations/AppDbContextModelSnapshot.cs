@@ -16,7 +16,7 @@ partial class AppDbContextModelSnapshot : ModelSnapshot
     // If you encounter a merge conflict in the line below, it means you need to
     // discard one of the migration branches and recreate its migrations on top of
     // the other branch. See https://aka.ms/efcore-docs-migrations-conflicts for more info.
-    public override string LastMigrationId => "20261222215210_AddNetWorthSnapshots";
+    public override string LastMigrationId => "20261229020232_AddEmailOutboxSecurityVersion";
 
     protected override void BuildModel(ModelBuilder modelBuilder)
     {
@@ -1349,6 +1349,66 @@ partial class AppDbContextModelSnapshot : ModelSnapshot
                     });
             });
 
+        modelBuilder.Entity("PFM.Infrastructure.Email.Outbox.EmailOutboxMessage", b =>
+            {
+                b.Property<Guid>("Id")
+                    .HasColumnType("uniqueidentifier");
+
+                b.Property<int>("Attempts")
+                    .HasColumnType("int");
+
+                b.Property<DateTimeOffset>("CreatedAt")
+                    .HasColumnType("datetimeoffset");
+
+                b.Property<DateTimeOffset?>("ExpiresAt")
+                    .HasColumnType("datetimeoffset");
+
+                b.Property<string>("LastError")
+                    .HasMaxLength(200)
+                    .HasColumnType("nvarchar(200)");
+
+                b.Property<DateTimeOffset>("NextAttemptAt")
+                    .HasColumnType("datetimeoffset");
+
+                b.Property<DateTimeOffset?>("ProcessedAt")
+                    .HasColumnType("datetimeoffset");
+
+                b.Property<string>("Purpose")
+                    .IsRequired()
+                    .HasMaxLength(50)
+                    .HasColumnType("nvarchar(50)");
+
+                b.Property<string>("Recipient")
+                    .IsRequired()
+                    .HasMaxLength(256)
+                    .HasColumnType("nvarchar(256)");
+
+                b.Property<string>("SecurityVersion")
+                    .HasMaxLength(64)
+                    .HasColumnType("nvarchar(64)");
+
+                b.Property<string>("Status")
+                    .IsRequired()
+                    .HasMaxLength(20)
+                    .HasColumnType("nvarchar(20)");
+
+                b.Property<Guid>("UserId")
+                    .HasColumnType("uniqueidentifier");
+
+                b.Property<byte[]>("Version")
+                    .IsConcurrencyToken()
+                    .ValueGeneratedOnAddOrUpdate()
+                    .HasColumnType("rowversion");
+
+                b.HasKey("Id");
+
+                b.HasIndex("UserId");
+
+                b.HasIndex("Status", "NextAttemptAt");
+
+                b.ToTable("EmailOutbox");
+            });
+
         modelBuilder.Entity("PFM.Infrastructure.Identity.AppUser", b =>
             {
                 b.Property<Guid>("Id")
@@ -1912,6 +1972,15 @@ partial class AppDbContextModelSnapshot : ModelSnapshot
                     .OnDelete(DeleteBehavior.Restrict)
                     .IsRequired()
                     .HasConstraintName("FK_Transactions_FinancialSources_UserId_SourceId");
+            });
+
+        modelBuilder.Entity("PFM.Infrastructure.Email.Outbox.EmailOutboxMessage", b =>
+            {
+                b.HasOne("PFM.Infrastructure.Identity.AppUser", null)
+                    .WithMany()
+                    .HasForeignKey("UserId")
+                    .OnDelete(DeleteBehavior.Cascade)
+                    .IsRequired();
             });
 #pragma warning restore 612, 618
     }

@@ -17,6 +17,9 @@ try
 {
     var builder = WebApplication.CreateBuilder(args);
 
+    // Não anuncia o servidor web nas respostas.
+    builder.WebHost.ConfigureKestrel(options => options.AddServerHeader = false);
+
     builder.Services.AddSerilog((services, loggerConfiguration) => loggerConfiguration
         .ReadFrom.Configuration(builder.Configuration)
         .ReadFrom.Services(services)
@@ -53,6 +56,7 @@ try
 
     // Primeiro middleware: IP e esquema reais do cliente quando a API está atrás de um proxy configurado.
     app.UseForwardedHeadersFromKnownProxies();
+    app.UseApiSecurityHeaders();
 
     app.UseExceptionHandler();
     app.UseStatusCodePages();

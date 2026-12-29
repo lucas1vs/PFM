@@ -216,6 +216,12 @@ public sealed class ExpectedExceptionHandlerTests(PfmApiFactory factory) : IClas
 
         public Task<bool> ResendLoginCodeAsync(CancellationToken cancellationToken = default) => throw exception;
 
+        public Task ForgotPasswordAsync(ForgotPasswordRequest request, CancellationToken cancellationToken = default) => throw exception;
+
+        public Task<PasswordUpdateResult> ResetPasswordAsync(ResetPasswordRequest request, CancellationToken cancellationToken = default) => throw exception;
+
+        public Task<PasswordUpdateResult> ChangePasswordAsync(ChangePasswordRequest request, CancellationToken cancellationToken = default) => throw exception;
+
         public Task<LogoutResult> LogoutAsync() => throw exception;
 
         public Task<UserProfile?> GetProfileAsync(Guid userId, CancellationToken cancellationToken = default) => throw exception;

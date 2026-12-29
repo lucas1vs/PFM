@@ -60,3 +60,42 @@ public enum LogoutResult
     /// </summary>
     CurrentSessionOnly,
 }
+
+/// <summary>Pedido de recuperação de senha.</summary>
+public sealed record ForgotPasswordRequest(string Email);
+
+/// <summary>Senha nova com o token recebido por e-mail.</summary>
+public sealed record ResetPasswordRequest(string Email, string Token, string NewPassword);
+
+/// <summary>Troca de senha de quem está logado.</summary>
+public sealed record ChangePasswordRequest(string CurrentPassword, string NewPassword);
+
+public enum PasswordUpdateStatus
+{
+    /// <summary>Senha trocada; sessões e dispositivos confiáveis anteriores deixaram de valer.</summary>
+    Succeeded,
+
+    /// <summary>Credencial recusada: token inválido, vencido ou já usado; ou senha atual errada (ou conta bloqueada).</summary>
+    Refused,
+
+    /// <summary>A senha nova não é aceita (política ou vazamento conhecido).</summary>
+    InvalidPassword,
+
+    /// <summary>A conta foi alterada por outras requisições ao mesmo tempo, e nada foi gravado.</summary>
+    Conflict,
+}
+
+/// <summary>Resultado da troca ou recuperação de senha.</summary>
+public sealed record PasswordUpdateResult(PasswordUpdateStatus Status, IReadOnlyDictionary<string, string[]> Errors)
+{
+    private static readonly Dictionary<string, string[]> NoErrors = [];
+
+    public static PasswordUpdateResult Succeeded { get; } = new(PasswordUpdateStatus.Succeeded, NoErrors);
+
+    public static PasswordUpdateResult Refused { get; } = new(PasswordUpdateStatus.Refused, NoErrors);
+
+    public static PasswordUpdateResult Conflict { get; } = new(PasswordUpdateStatus.Conflict, NoErrors);
+
+    public static PasswordUpdateResult Invalid(string field, string[] messages) =>
+        new(PasswordUpdateStatus.InvalidPassword, new Dictionary<string, string[]> { [field] = messages });
+}

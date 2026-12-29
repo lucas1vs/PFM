@@ -33,5 +33,19 @@ public interface IAuthService
     /// </summary>
     Task<LogoutResult> LogoutAsync();
 
+    /// <summary>Envia o token de recuperação, se houver conta confirmada com o e-mail. Nunca revela se ela existe.</summary>
+    Task ForgotPasswordAsync(ForgotPasswordRequest request, CancellationToken cancellationToken = default);
+
+    /// <summary>
+    /// Troca a senha com o token do e-mail (uso único) e revoga todas as sessões e dispositivos confiáveis. Não faz login.
+    /// </summary>
+    Task<PasswordUpdateResult> ResetPasswordAsync(ResetPasswordRequest request, CancellationToken cancellationToken = default);
+
+    /// <summary>
+    /// Troca a senha do usuário logado, conferindo a atual. Revoga as outras sessões e todos os dispositivos confiáveis; a
+    /// sessão atual continua, com o cookie renovado na resposta.
+    /// </summary>
+    Task<PasswordUpdateResult> ChangePasswordAsync(ChangePasswordRequest request, CancellationToken cancellationToken = default);
+
     Task<UserProfile?> GetProfileAsync(Guid userId, CancellationToken cancellationToken = default);
 }

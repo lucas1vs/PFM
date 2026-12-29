@@ -1,16 +1,23 @@
 using System.Net;
+using System.Net.Http.Json;
+using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.DataProtection;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.HttpOverrides;
 using Microsoft.AspNetCore.Mvc.Testing;
+using Microsoft.AspNetCore.Routing;
+using Microsoft.AspNetCore.TestHost;
+using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.FileProviders;
 using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Extensions.Options;
+using PFM.API.Controllers;
 using PFM.API.Hosting;
+using PFM.Tests.Infrastructure;
 
 namespace PFM.Tests.Api;
 
@@ -71,6 +78,148 @@ public sealed class DeploymentSetupTests
         Assert.Equal("PFM", options.ApplicationDiscriminator);
     }
 
+    // ---------- Login do banco ----------
+
+    [Theory]
+    [InlineData("pfm_app")]
+    [InlineData("PFM_APP")]
+    public void LoginDaAplicacao_ForaDeDevelopment_EhAceito(string login)
+    {
+        foreach (var environment in new[] { Environments.Production, Environments.Staging })
+        {
+            DeploymentSetup.EnsureDatabaseLoginIsRestricted(
+                $"Server=db;Database=PFM;User Id={login};Password=x", new FakeEnvironment(environment));
+        }
+    }
+
+    [Theory]
+    [InlineData("User Id=sa")]
+    [InlineData("User Id=SA")]
+    [InlineData("User Id=pfm_migrator")]
+    [InlineData("User Id=dbo")]
+    [InlineData("User Id=outro_admin")]
+    [InlineData("User Id=pfm_app2")]
+    [InlineData("User Id='pfm_app '")]
+    [InlineData("User Id=")]
+    [InlineData("Application Name=PFM")] // sem login
+    [InlineData("User Id=pfm_app;Integrated Security=true")] // entraria com a conta do Windows, não com o pfm_app
+    [InlineData("User Id=pfm_app;Authentication=Active Directory Password")]
+    public void OutroLogin_ForaDeDevelopment_NaoSobe_ENaoRevelaAConexao(string credentials)
+    {
+        var connectionString = $"Server=servidor-interno;Database=PFM;{credentials};Password=segredo-do-banco";
+
+        foreach (var environment in new[] { Environments.Production, Environments.Staging })
+        {
+            var ex = Assert.Throws<InvalidOperationException>(() =>
+                DeploymentSetup.EnsureDatabaseLoginIsRestricted(connectionString, new FakeEnvironment(environment)));
+
+            Assert.Contains("pfm_app", ex.Message);
+            AssertRevealsNothing(ex, "segredo-do-banco", "servidor-interno", "outro_admin");
+        }
+
+        // Em Development, a configuração local continua livre.
+        DeploymentSetup.EnsureDatabaseLoginIsRestricted(connectionString, new FakeEnvironment(Environments.Development));
+    }
+
+    [Fact]
+    public void ConnectionStringMalFormada_NaoRevelaPedacoDaSenha()
+    {
+        // Sem aspas, o que vem depois do ';' é lido como o nome de uma opção, e o SqlClient o repete no erro.
+        const string connectionString = "Server=servidor-interno;User Id=pfm_app;Password=abc;resto-da-senha=1";
+
+        var ex = Assert.Throws<InvalidOperationException>(() =>
+            DeploymentSetup.EnsureDatabaseLoginIsRestricted(connectionString, new FakeEnvironment(Environments.Production)));
+
+        AssertRevealsNothing(ex, "resto-da-senha", "servidor-interno");
+    }
+
+    [Fact]
+    public void ConfiguracaoDeProducao_ComOutroLogin_NaoInicia()
+    {
+        using var folder = new DataProtectionFolder();
+        var settings = folder.Settings(folder.CreateCertificate());
+        settings["AllowedHosts"] = "api.pfm.test";
+
+        settings["ConnectionStrings:DefaultConnection"] = "Server=db;Database=PFM;User Id=outro_admin;Password=x";
+        var ex = Assert.Throws<InvalidOperationException>(Configure);
+        Assert.Contains("pfm_app", ex.Message);
+
+        settings["ConnectionStrings:DefaultConnection"] = "Server=db;Database=PFM;User Id=pfm_app;Password=x";
+        Configure();
+
+        void Configure() => new ServiceCollection().AddDeploymentSettings(
+            new ConfigurationBuilder().AddInMemoryCollection(settings).Build(), new FakeEnvironment(Environments.Production));
+    }
+
+    /// <summary>ToString inclui as exceções internas, que também iriam para o log.</summary>
+    private static void AssertRevealsNothing(Exception exception, params string[] secrets) =>
+        Assert.All(secrets, secret => Assert.DoesNotContain(secret, exception.ToString(), StringComparison.OrdinalIgnoreCase));
+
+    // ---------- Headers e rotas anônimas ----------
+
+    [Fact]
+    public async Task EmProducao_RespostasDaApi_TemHeadersDeSeguranca()
+    {
+        using var factory = ProductionFactory();
+        using var client = factory.CreateClient(new WebApplicationFactoryClientOptions { BaseAddress = new Uri("https://api.pfm.test") });
+
+        foreach (var path in new[] { "/api/v1/auth/csrf", "/api/v1/auth/me", "/api/v1/nao-existe" })
+        {
+            using var response = await client.GetAsync(path);
+
+            Assert.Equal("nosniff", response.Headers.GetValues("X-Content-Type-Options").Single());
+            Assert.Equal("no-referrer", response.Headers.GetValues("Referrer-Policy").Single());
+            Assert.Contains("frame-ancestors 'none'", response.Headers.GetValues("Content-Security-Policy").Single());
+            Assert.True(response.Headers.CacheControl!.NoStore);
+            Assert.True(response.Headers.Contains("Strict-Transport-Security"));
+        }
+    }
+
+    [Fact]
+    public async Task EmProducao_ErroInesperado_NaoMostraDetalhesInternos()
+    {
+        // O banco fictício não existe: o cadastro falha com SqlException.
+        using var factory = ProductionFactory();
+        using var client = factory.CreateClient(new WebApplicationFactoryClientOptions { BaseAddress = new Uri("https://api.pfm.test") });
+        var csrf = await client.GetFromJsonAsync<CsrfTokenResponse>("/api/v1/auth/csrf");
+        client.DefaultRequestHeaders.Add("X-CSRF-TOKEN", csrf!.Token);
+
+        using var response = await client.PostAsJsonAsync("/api/v1/auth/confirm-email", new { email = "maria@example.com", code = "123456" });
+
+        var body = await response.Content.ReadAsStringAsync();
+        Assert.Equal(HttpStatusCode.InternalServerError, response.StatusCode);
+        Assert.Equal("nosniff", response.Headers.GetValues("X-Content-Type-Options").Single());
+        Assert.DoesNotContain("Sql", body, StringComparison.OrdinalIgnoreCase);
+        Assert.DoesNotContain("Exception", body, StringComparison.OrdinalIgnoreCase);
+        Assert.DoesNotContain("   at ", body, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void RotasAnonimas_SaoSoAsDocumentadas()
+    {
+        // Uma rota nova só fica anônima se entrar aqui e no README. Todas as outras exigem login (FallbackPolicy).
+        using var factory = ProductionFactory();
+        var anonymous = factory.Services.GetRequiredService<EndpointDataSource>().Endpoints
+            .OfType<RouteEndpoint>()
+            .Where(endpoint => endpoint.Metadata.GetMetadata<IAllowAnonymous>() is not null)
+            .Select(endpoint => endpoint.RoutePattern.RawText)
+            .Order(StringComparer.Ordinal);
+
+        Assert.Equal(
+        [
+            "api/v1/auth/confirm-email",
+            "api/v1/auth/confirm-email/resend",
+            "api/v1/auth/csrf",
+            "api/v1/auth/login",
+            "api/v1/auth/login/resend",
+            "api/v1/auth/login/verify",
+            "api/v1/auth/password/forgot",
+            "api/v1/auth/password/reset",
+            "api/v1/auth/register",
+        ], anonymous);
+        Assert.NotNull(factory.Services.GetRequiredService<IOptions<AuthorizationOptions>>().Value.FallbackPolicy);
+    }
+
     // ---------- C9: configuração dos proxies ----------
 
     [Fact]
@@ -127,12 +276,29 @@ public sealed class DeploymentSetupTests
 
     private sealed class ProductionApiFactory : WebApplicationFactory<Program>
     {
+        private readonly DataProtectionFolder _dataProtection = new();
+
         protected override void ConfigureWebHost(IWebHostBuilder builder)
         {
             builder.UseEnvironment(Environments.Production);
             builder.UseSetting("ConnectionStrings:DefaultConnection", PfmApiFactory.FakeConnectionString);
             builder.UseSetting("AllowedHosts", "api.pfm.test");
             PfmApiFactory.ApplyRequiredTestSettings(builder);
+            foreach (var (key, value) in _dataProtection.Settings(_dataProtection.CreateCertificate()))
+            {
+                builder.UseSetting(key, value);
+            }
+
+            builder.ConfigureTestServices(PfmApiFactory.RemoveEmailWorker);
+        }
+
+        protected override void Dispose(bool disposing)
+        {
+            base.Dispose(disposing);
+            if (disposing)
+            {
+                _dataProtection.Dispose();
+            }
         }
     }
 

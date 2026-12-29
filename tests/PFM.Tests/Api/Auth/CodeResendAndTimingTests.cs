@@ -30,7 +30,7 @@ public sealed class CodeResendAndTimingTests(SqlServerFixture database) : IDispo
     [Fact]
     public async Task ReenviarConfirmacao_EmailInexistenteEContaPendente_RespondemNoMesmoTempoMinimo()
     {
-        // O envio do e-mail da conta pendente demora (como um SMTP real); o inexistente não envia nada.
+        // O tempo medido é só o da requisição: o envio (lento, como um SMTP real) acontece depois, pela Outbox.
         var factory = CreateFactory(new Dictionary<string, string?>
         {
             ["Authentication:ResendConfirmationMinimumMilliseconds"] = MinimumMilliseconds.ToString(),
@@ -40,6 +40,7 @@ public sealed class CodeResendAndTimingTests(SqlServerFixture database) : IDispo
         await session.RefreshCsrfAsync();
         (await session.RegisterAsync("Usuário de Teste", pending, ApiSession.StrongPassword)).EnsureSuccessStatusCode();
         factory.Emails.SendDelay = TimeSpan.FromMilliseconds(300);
+        factory.DeliverAfterRequests = false;
 
         var (unknownStatus, unknownTime) = await TimedResendAsync(session, ApiSession.NewEmail());
         var (pendingStatus, pendingTime) = await TimedResendAsync(session, pending);
@@ -49,6 +50,7 @@ public sealed class CodeResendAndTimingTests(SqlServerFixture database) : IDispo
         Assert.True(unknownTime >= TimeSpan.FromMilliseconds(MinimumMilliseconds), $"inexistente: {unknownTime}");
         Assert.True(pendingTime >= TimeSpan.FromMilliseconds(MinimumMilliseconds), $"pendente: {pendingTime}");
         Assert.True((unknownTime - pendingTime).Duration() < TimeSpan.FromMilliseconds(400), $"{unknownTime} x {pendingTime}");
+        await factory.DeliverEmailsAsync();
         Assert.Equal(2, factory.Emails.For(pending, CapturingEmailSender.ConfirmationPurpose).Count); // o reenvio aconteceu
     }
 
@@ -187,7 +189,8 @@ public sealed class CodeResendAndTimingTests(SqlServerFixture database) : IDispo
         await session.RefreshCsrfAsync();
         (await session.RegisterAsync("Usuário de Teste", pending, ApiSession.StrongPassword)).EnsureSuccessStatusCode();
         var confirmed = await session.RegisterConfirmedAsync();
-        factory.Emails.SendDelay = TimeSpan.FromMilliseconds(300); // SMTP lento: quem envia demora mais
+        factory.Emails.SendDelay = TimeSpan.FromMilliseconds(300); // SMTP lento: não pode aparecer no tempo da resposta
+        factory.DeliverAfterRequests = false;
 
         var timings = new Dictionary<string, TimeSpan>
         {
@@ -200,6 +203,7 @@ public sealed class CodeResendAndTimingTests(SqlServerFixture database) : IDispo
         var report = string.Join("; ", timings.Select(t => $"{t.Key}: {t.Value.TotalMilliseconds:F0} ms"));
         Assert.All(timings.Values, t => Assert.True(t >= TimeSpan.FromMilliseconds(MinimumMilliseconds), report));
         Assert.True(timings.Values.Max() - timings.Values.Min() < TimeSpan.FromMilliseconds(400), report);
+        await factory.DeliverEmailsAsync();
         Assert.Single(factory.Emails.For(confirmed, CapturingEmailSender.RegistrationAttemptPurpose));
     }
 

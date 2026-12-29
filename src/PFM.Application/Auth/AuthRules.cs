@@ -14,6 +14,9 @@ public static class AuthRules
     public const int PasswordMinLength = 8;
     public const int PasswordMaxLength = 128;
 
+    /// <summary>Folga sobre o tamanho real do token de recuperação (cerca de 250 caracteres).</summary>
+    public const int ResetTokenMaxLength = 1000;
+
     /// <summary>Nome de exibição: Unicode NFC e sem espaços nas pontas.</summary>
     public static string NormalizeName(string? name) =>
         (name ?? string.Empty).Normalize(NormalizationForm.FormC).Trim();

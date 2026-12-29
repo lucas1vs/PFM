@@ -6,5 +6,8 @@ public interface IEmailSender
     Task SendAsync(EmailMessage message, CancellationToken cancellationToken = default);
 }
 
-/// <summary>E-mail em texto e HTML. <paramref name="Purpose"/> é um rótulo curto, seguro para log (ex.: "login-code").</summary>
-public sealed record EmailMessage(string To, string Subject, string TextBody, string HtmlBody, string Purpose);
+/// <summary>
+/// E-mail em texto e HTML. <paramref name="Purpose"/> é um rótulo curto, seguro para log (ex.: "login-code").
+/// <paramref name="MessageId"/> identifica o e-mail entre tentativas de envio (vira o Message-ID).
+/// </summary>
+public sealed record EmailMessage(string To, string Subject, string TextBody, string HtmlBody, string Purpose, string? MessageId = null);

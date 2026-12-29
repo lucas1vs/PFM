@@ -14,11 +14,21 @@ namespace PFM.Tests.Infrastructure;
 /// Há dois bancos, ambos criados aplicando as migrations: o padrão (collation do servidor) e um
 /// criado com collation que DIFERENCIA maiúsculas, para provar que as regras do modelo não dependem dela.
 /// </para>
+/// <para>
+/// O banco padrão é preparado como em produção: scripts/sql/create-app-logins.sql cria os logins, as migrations são
+/// aplicadas com o <c>pfm_migrator</c>, e a API e os testes usam o <c>pfm_app</c>. Uma operação que precise de mais do que ler
+/// e gravar dados quebra os testes.
+/// </para>
 /// </summary>
 public sealed class SqlServerFixture : IAsyncLifetime
 {
+    public const string DefaultDatabase = "PFM";
     public const string CaseSensitiveDatabase = "PFM_CaseSensitive";
     public const string CaseSensitiveCollation = "Latin1_General_100_CS_AS";
+
+    // Só existem neste container descartável.
+    private const string AppPassword = "App-Teste-123!";
+    private const string MigratorPassword = "Migrator-Teste-123!";
 
     private readonly MsSqlContainer _container =
         new MsSqlBuilder("mcr.microsoft.com/mssql/server:2022-latest").Build();
@@ -27,17 +37,22 @@ public sealed class SqlServerFixture : IAsyncLifetime
     {
         await _container.StartAsync();
 
-        await using (var context = CreateContext(currentUserId: null))
-        {
-            await context.Database.MigrateAsync();
-        }
-
         await using (var connection = new SqlConnection(_container.GetConnectionString()))
         {
             await connection.OpenAsync();
             await using var command = connection.CreateCommand();
+            command.CommandText = $"CREATE DATABASE [{DefaultDatabase}]";
+            await command.ExecuteNonQueryAsync();
             command.CommandText = $"CREATE DATABASE [{CaseSensitiveDatabase}] COLLATE {CaseSensitiveCollation}";
             await command.ExecuteNonQueryAsync();
+        }
+
+        await CreateLoginsAsync();
+        await CreateLoginsAsync(); // o script pode ser rodado de novo sem erro
+
+        await using (var context = CreateContext(MigratorConnectionString, currentUserId: null))
+        {
+            await context.Database.MigrateAsync();
         }
 
         await using (var context = CreateContext(currentUserId: null, CaseSensitiveDatabase))
@@ -48,20 +63,60 @@ public sealed class SqlServerFixture : IAsyncLifetime
 
     public Task DisposeAsync() => _container.DisposeAsync().AsTask();
 
-    /// <summary>Connection string do banco padrão (já migrado), para subir a API real nos testes.</summary>
-    internal string ConnectionString => _container.GetConnectionString();
+    /// <summary>Banco padrão (já migrado) com o <c>pfm_app</c>, para subir a API real nos testes.</summary>
+    internal string ConnectionString => ConnectionStringFor("pfm_app", AppPassword);
 
-    /// <summary>Cria um contexto "logado" como <paramref name="currentUserId"/> (null = anônimo).</summary>
-    internal AppDbContext CreateContext(Guid? currentUserId, string? database = null)
+    /// <summary>Banco padrão com o login que só aplica migrations.</summary>
+    internal string MigratorConnectionString => ConnectionStringFor("pfm_migrator", MigratorPassword);
+
+    private string ConnectionStringFor(string login, string password) => new SqlConnectionStringBuilder(_container.GetConnectionString())
     {
-        var connectionString = new SqlConnectionStringBuilder(_container.GetConnectionString());
-        if (database is not null)
+        InitialCatalog = DefaultDatabase,
+        UserID = login,
+        Password = password,
+    }.ConnectionString;
+
+    /// <summary>Roda o script do repositório com o sqlcmd do container, com as senhas em variáveis de ambiente, como no README.</summary>
+    private async Task CreateLoginsAsync()
+    {
+        var script = await File.ReadAllBytesAsync(Path.Combine(RepositoryRoot(), "scripts", "sql", "create-app-logins.sql"));
+        await _container.CopyAsync(script, "/tmp/create-app-logins.sql");
+        var admin = new SqlConnectionStringBuilder(_container.GetConnectionString());
+        var result = await _container.ExecAsync([
+            "env", $"SQLCMDPASSWORD={admin.Password}", $"DatabaseName={DefaultDatabase}",
+            $"AppPassword={AppPassword}", $"MigratorPassword={MigratorPassword}",
+            "/opt/mssql-tools18/bin/sqlcmd", "-S", "localhost", "-U", admin.UserID, "-C", "-b", "-i", "/tmp/create-app-logins.sql"]);
+        if (result.ExitCode != 0)
         {
-            connectionString.InitialCatalog = database;
+            throw new InvalidOperationException($"create-app-logins.sql falhou: {result.Stdout} {result.Stderr}");
+        }
+    }
+
+    internal static string RepositoryRoot()
+    {
+        var folder = new DirectoryInfo(AppContext.BaseDirectory);
+        while (!File.Exists(Path.Combine(folder!.FullName, "PFM.slnx")))
+        {
+            folder = folder.Parent;
         }
 
+        return folder.FullName;
+    }
+
+    /// <summary>
+    /// Cria um contexto "logado" como <paramref name="currentUserId"/> (null = anônimo). No banco padrão usa o <c>pfm_app</c>;
+    /// em outro <paramref name="database"/> (criado pelo próprio teste), o administrador.
+    /// </summary>
+    internal AppDbContext CreateContext(Guid? currentUserId, string? database = null) => CreateContext(
+        database is null
+            ? ConnectionString
+            : new SqlConnectionStringBuilder(_container.GetConnectionString()) { InitialCatalog = database }.ConnectionString,
+        currentUserId);
+
+    internal static AppDbContext CreateContext(string connectionString, Guid? currentUserId)
+    {
         var options = new DbContextOptionsBuilder<AppDbContext>()
-            .UseSqlServer(connectionString.ConnectionString)
+            .UseSqlServer(connectionString)
             .Options;
 
         return new AppDbContext(options, new FakeCurrentUser(currentUserId));

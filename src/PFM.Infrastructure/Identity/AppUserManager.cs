@@ -38,7 +38,10 @@ internal class AppUserManager(
     /// <summary>Gravações da confirmação de e-mail: a original e uma nova tentativa após falha por concorrência.</summary>
     internal const int ConfirmEmailAttempts = 2;
 
-    /// <summary>Código de erro quando a conta foi bloqueada durante a confirmação.</summary>
+    /// <summary>Gravações da troca ou recuperação de senha: a original e as novas tentativas após falha por concorrência.</summary>
+    internal const int PasswordUpdateAttempts = 3;
+
+    /// <summary>Código de erro quando a conta está bloqueada (na confirmação do e-mail ou na troca de senha).</summary>
     internal const string LockedOutErrorCode = "UserLockedOut";
 
     /// <summary>
@@ -132,6 +135,51 @@ internal class AppUserManager(
             if (!await VerifyUserTokenAsync(user, Options.Tokens.EmailConfirmationTokenProvider, ConfirmEmailTokenPurpose, code))
             {
                 return IdentityResult.Failed(ErrorDescriber.InvalidToken());
+            }
+        }
+    }
+
+    /// <summary>
+    /// Troca a senha com o token do e-mail e, no MESMO UPDATE, desbloqueia a conta e troca o SecurityStamp. O stamp novo
+    /// invalida todas as sessões, os dispositivos confiáveis, os códigos já enviados e o próprio token (uso único).
+    /// <para>
+    /// Se o registro mudou no meio do caminho, recarrega e confere o token de novo: de duas requisições simultâneas com o
+    /// mesmo token, só uma troca a senha. Token inválido: erro <c>InvalidToken</c>.
+    /// </para>
+    /// </summary>
+    public virtual Task<IdentityResult> ResetPasswordAndUnlockAsync(AppUser user, string token, string newPassword) =>
+        UpdatePasswordAsync(user, async () =>
+        {
+            user.LockoutEnd = null;
+            return await ResetPasswordAsync(user, token, newPassword);
+        });
+
+    /// <summary>
+    /// Troca a senha de quem está logado, conferindo a atual. No MESMO UPDATE troca o SecurityStamp (invalida sessões e
+    /// dispositivos confiáveis) e zera as tentativas erradas. Erros: <c>PasswordMismatch</c> (senha atual errada) ou
+    /// <c>UserLockedOut</c> (a conta está bloqueada, e a senha atual nem é conferida).
+    /// </summary>
+    public virtual Task<IdentityResult> ChangePasswordIfNotLockedOutAsync(AppUser user, string currentPassword, string newPassword) =>
+        UpdatePasswordAsync(user, async () => await IsLockedOutAsync(user)
+            ? IdentityResult.Failed(new IdentityError { Code = LockedOutErrorCode, Description = "Conta bloqueada." })
+            : await ChangePasswordAsync(user, currentPassword, newPassword));
+
+    /// <summary>
+    /// Zera as tentativas erradas e roda <paramref name="update"/>, que confere a credencial e grava tudo de uma vez.
+    /// Se nada foi gravado, o objeto volta a ser o que está no banco; por concorrência, tenta de novo sobre a versão atual.
+    /// </summary>
+    private async Task<IdentityResult> UpdatePasswordAsync(AppUser user, Func<Task<IdentityResult>> update)
+    {
+        ThrowIfDisposed();
+        ArgumentNullException.ThrowIfNull(user);
+
+        for (var attempt = 1; ; attempt++)
+        {
+            user.AccessFailedCount = 0;
+            var result = await update();
+            if (result.Succeeded || !await ReloadAsync(user) || attempt == PasswordUpdateAttempts || !IsConcurrencyFailure(result))
+            {
+                return result;
             }
         }
     }
