@@ -87,7 +87,7 @@ export default defineConfig([
     rules: { 'react-refresh/only-export-components': 'off' },
   },
   {
-    files: ['**/*.test.{ts,tsx}', 'src/test/**', 'e2e/**'],
+    files: ['**/*.test.{ts,tsx}', 'src/test/**', 'e2e/**', 'e2e-real/**'],
     rules: {
       // Nos testes, conferir a cor exata e que nada foi gravado no navegador é o próprio objetivo.
       'no-restricted-globals': 'off',

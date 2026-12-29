@@ -17,12 +17,14 @@ interface FieldProps {
   hint?: string
   error?: string
   required?: boolean
+  /** Não escreve "(opcional)": num filtro, todo campo é opcional. */
+  hideOptional?: boolean
   className?: string
   children: (control: FieldControlProps) => ReactNode
 }
 
 /** Campo de formulário com rótulo, dica e erro, já acessível: `<Field label="Nome">{(c) => <Input {...c} />}</Field>`. */
-export function Field({ label, hint, error, required = false, className, children }: FieldProps) {
+export function Field({ label, hint, error, required = false, hideOptional = false, className, children }: FieldProps) {
   const id = useId()
   const hintId = `${id}-hint`
   const errorId = `${id}-error`
@@ -31,7 +33,8 @@ export function Field({ label, hint, error, required = false, className, childre
   return (
     <div className={cn('flex flex-col gap-2', className)}>
       <Label htmlFor={id}>
-        {label} {!required && <span className="font-normal text-foreground-secondary">(opcional)</span>}
+        {label}{' '}
+        {!required && !hideOptional && <span className="font-normal text-foreground-secondary">(opcional)</span>}
       </Label>
       {children({
         id,

@@ -1,7 +1,8 @@
 import { http, HttpResponse, type HttpResponseResolver } from 'msw'
-import { setupServer } from 'msw/node'
-import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 import { z } from 'zod'
+
+import { server } from '@/test/server'
 
 import { ApiError } from './api-error'
 import { createApiClient } from './client'
@@ -23,14 +24,10 @@ const problem = (status: number, body: Record<string, unknown> = {}, headers: Re
     { status, headers: { 'Content-Type': 'application/problem+json', ...headers } },
   )
 
-const server = setupServer()
 /** Tokens entregues por GET /auth/csrf, na ordem: token-1, token-2... */
 let tokensIssued = 0
 
-beforeAll(() => server.listen({ onUnhandledFrame: 'error' }))
-afterAll(() => server.close())
 afterEach(() => {
-  server.resetHandlers()
   tokensIssued = 0
 })
 
@@ -248,6 +245,34 @@ describe('token CSRF', () => {
     expect(attempt).not.toHaveBeenCalled()
 
     await expect(api.post('/transactions')).resolves.toBeUndefined()
+  })
+
+  it('vencido porque outra conta entrou em outra aba: a escrita não é repetida na conta errada', async () => {
+    const attempt = vi.fn(csrfRejection)
+    const api = setup(
+      http.post('*/api/v1/transactions', attempt),
+      http.get('*/api/v1/auth/me', () => HttpResponse.json({ id: 'bia', name: 'Bia', email: 'bia@example.com' })),
+    )
+    api.bindUser('ana')
+
+    const error = await errorOf(api.post('/transactions', { body: { amount: 10 } }))
+
+    expect(error.kind).toBe('session-changed')
+    expect(attempt).toHaveBeenCalledTimes(1)
+  })
+
+  it('vencido com a sessão encerrada: o erro é o 401, e a escrita não é repetida', async () => {
+    const attempt = vi.fn(csrfRejection)
+    const api = setup(
+      http.post('*/api/v1/transactions', attempt),
+      http.get('*/api/v1/auth/me', () => problem(401)),
+    )
+    api.bindUser('ana')
+
+    const error = await errorOf(api.post('/transactions'))
+
+    expect(error.status).toBe(401)
+    expect(attempt).toHaveBeenCalledTimes(1)
   })
 
   it('nunca é gravado no navegador', async () => {

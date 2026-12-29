@@ -4,3 +4,8 @@ const currencyFormatter = new Intl.NumberFormat('pt-BR', { style: 'currency', cu
 export function formatCurrency(value: number) {
   return currencyFormatter.format(value)
 }
+
+/** Data de lançamento: "2026-12-29" → "29/12/2026". Só texto: passar por `Date` poderia mudar o dia pelo fuso. */
+export function formatDate(date: string) {
+  return date.split('-').reverse().join('/')
+}

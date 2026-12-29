@@ -628,4 +628,5 @@ Ao reiniciar: sessões, dispositivos confiáveis e e-mails pendentes são mantid
 - [x] CI com GitHub Actions
 - [x] Recuperação e troca de senha, Outbox de e-mails e preparação para produção
 - [x] Fundação do frontend: Design System, layout e comunicação com a API
-- [ ] Telas do frontend: login, movimentações, planejamento e dashboard
+- [x] Frontend: conta e login, fontes financeiras, categorias, receitas, despesas e transferências
+- [ ] Frontend: dashboard, cartões, planejamento, caixinhas e relatórios

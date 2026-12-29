@@ -1,39 +1,44 @@
 import { screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
-import { describe, expect, it, vi } from 'vitest'
+import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { renderApp } from '@/test/render-app'
+import { startFakeApi } from '@/test/server'
 import { setViewport } from '@/test/viewport'
+
+beforeEach(() => void startFakeApi())
 
 const menu = () => screen.getByRole('navigation', { name: 'Principal' })
 
 describe('navegação', () => {
-  it('abre no início, com o título da página e o item do menu marcado', () => {
+  it('abre no início, com o título da página e o item do menu marcado', async () => {
     renderApp('/')
 
-    expect(screen.getByRole('heading', { level: 1, name: 'Início' })).toBeVisible()
-    expect(document.title).toBe('Início · PFM')
-    expect(within(menu()).getByRole('link', { name: 'Início' })).toHaveAttribute('aria-current', 'page')
+    expect(await screen.findByRole('heading', { level: 1, name: 'Visão geral' })).toBeVisible()
+    expect(document.title).toBe('Visão geral · PFM')
+    expect(within(menu()).getByRole('link', { name: 'Visão geral' })).toHaveAttribute('aria-current', 'page')
   })
 
   it('troca de página pelo menu, atualizando título, item ativo e foco', async () => {
     const user = userEvent.setup()
     renderApp('/')
 
-    await user.click(within(menu()).getByRole('link', { name: 'Design System' }))
+    await screen.findByText('Olá, Ana')
+    await user.click(within(menu()).getByRole('link', { name: 'Categorias' }))
 
-    expect(await screen.findByRole('heading', { level: 1, name: 'Design System' })).toBeVisible()
-    expect(document.title).toBe('Design System · PFM')
-    expect(within(menu()).getByRole('link', { name: 'Design System' })).toHaveAttribute('aria-current', 'page')
-    expect(within(menu()).getByRole('link', { name: 'Início' })).not.toHaveAttribute('aria-current')
+    expect(await screen.findByRole('heading', { level: 1, name: 'Categorias' })).toBeVisible()
+    expect(document.title).toBe('Categorias · PFM')
+    expect(within(menu()).getByRole('link', { name: 'Categorias' })).toHaveAttribute('aria-current', 'page')
+    expect(within(menu()).getByRole('link', { name: 'Visão geral' })).not.toHaveAttribute('aria-current')
     expect(screen.getByRole('main')).toHaveFocus()
   })
 
-  it('módulos ainda sem página aparecem como "Em breve" e não são links', () => {
+  it('módulos ainda sem página aparecem como "Em breve" e não são links', async () => {
     renderApp('/')
+    await screen.findByText('Olá, Ana')
 
-    const item = within(menu()).getByText('Lançamentos').closest('li')
-    expect(item).toHaveTextContent('Lançamentos Em breve')
+    const item = within(menu()).getByText('Cartões').closest('li')
+    expect(item).toHaveTextContent('Cartões Em breve')
     expect(within(item!).queryByRole('link')).toBeNull()
   })
 
@@ -41,16 +46,16 @@ describe('navegação', () => {
     const user = userEvent.setup()
     const router = renderApp('/nao-existe')
 
-    expect(screen.getByText('Esta página não existe')).toBeVisible()
+    expect(await screen.findByText('Esta página não existe')).toBeVisible()
     await user.click(screen.getByRole('link', { name: 'Voltar ao início' }))
 
     expect(router.state.location.pathname).toBe('/')
   })
 
-  it('com o Design System desligado, a página e o link não existem', () => {
+  it('com o Design System desligado, a página e o link não existem', async () => {
     renderApp('/design-system', { designSystemEnabled: false })
 
-    expect(screen.getByText('Esta página não existe')).toBeVisible()
+    expect(await screen.findByText('Esta página não existe')).toBeVisible()
     expect(within(menu()).queryByRole('link', { name: 'Design System' })).toBeNull()
   })
 
@@ -75,14 +80,15 @@ describe('menu no celular', () => {
     setViewport('mobile')
     const user = userEvent.setup()
     renderApp('/')
+    await screen.findByText('Olá, Ana')
     expect(screen.queryByRole('navigation', { name: 'Principal' })).toBeNull()
 
     await user.click(screen.getByRole('button', { name: 'Abrir menu' }))
     const drawer = screen.getByRole('dialog', { name: 'Menu' })
-    await user.click(within(drawer).getByRole('link', { name: 'Design System' }))
+    await user.click(within(drawer).getByRole('link', { name: 'Categorias' }))
 
     await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
-    expect(await screen.findByRole('heading', { level: 1, name: 'Design System' })).toBeVisible()
+    expect(await screen.findByRole('heading', { level: 1, name: 'Categorias' })).toBeVisible()
     await waitFor(() => expect(screen.getByRole('main')).toHaveFocus())
   })
 
@@ -91,7 +97,7 @@ describe('menu no celular', () => {
     const user = userEvent.setup()
     renderApp('/')
 
-    const trigger = screen.getByRole('button', { name: 'Abrir menu' })
+    const trigger = await screen.findByRole('button', { name: 'Abrir menu' })
     await user.click(trigger)
     await user.keyboard('{Escape}')
 
@@ -103,7 +109,7 @@ describe('menu no celular', () => {
     setViewport('mobile')
     const user = userEvent.setup()
     renderApp('/')
-    await user.click(screen.getByRole('button', { name: 'Abrir menu' }))
+    await user.click(await screen.findByRole('button', { name: 'Abrir menu' }))
 
     setViewport('desktop')
 

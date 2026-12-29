@@ -43,6 +43,11 @@ export interface ApiClient {
   post: WriteMethod
   put: WriteMethod
   patch: WriteMethod
+  /**
+   * Informa de quem são os dados na tela (`null` sem sessão). Uma escrita recusada por CSRF só é repetida se a sessão
+   * ainda for desse usuário: com outra conta aberta em outra aba, a repetição gravaria os dados de um na conta do outro.
+   */
+  bindUser(userId: string | null): void
 }
 
 interface ApiClientConfig {
@@ -65,8 +70,11 @@ const CSRF_HEADER = 'X-CSRF-TOKEN'
 const DEFAULT_TIMEOUT_MS = 30_000
 
 const csrfResponseSchema = z.object({ token: z.string().min(1) })
+const currentUserSchema = z.object({ id: z.string() })
 
 export function createApiClient({ baseUrl, timeoutMs = DEFAULT_TIMEOUT_MS }: ApiClientConfig): ApiClient {
+  let boundUserId: string | null = null
+
   const csrf = createCsrfTokenStore(async () => {
     const response = await send('GET', '/auth/csrf', {})
     if (!response.ok) throw toApiError(response, parseProblemDetails(response.text))
@@ -108,6 +116,18 @@ export function createApiClient({ baseUrl, timeoutMs = DEFAULT_TIMEOUT_MS }: Api
     return parseBody(response, options.schema)
   }
 
+  async function ensureSameUser() {
+    if (boundUserId === null) return
+    const response = await send('GET', '/auth/me', {})
+    if (!response.ok) throw toApiError(response, parseProblemDetails(response.text))
+    if (parseBody(response, currentUserSchema).id !== boundUserId) {
+      throw new ApiError({
+        kind: 'session-changed',
+        message: 'Outra conta entrou neste navegador. Nada foi salvo.',
+      })
+    }
+  }
+
   async function write(method: Method, path: ApiPath, options: InternalOptions = {}) {
     try {
       const token = await csrf.get()
@@ -120,6 +140,7 @@ export function createApiClient({ baseUrl, timeoutMs = DEFAULT_TIMEOUT_MS }: Api
       // Token vencido (a sessão terminou ou mudou em outra aba). Repetir é seguro, mesmo em escrita: a API recusa
       // antes de executar a operação. Só uma vez, para não entrar em laço.
       await csrf.invalidateIfCurrent(token)
+      await ensureSameUser()
       const retry = await send(method, path, options, await csrf.get())
       if (!retry.ok) throw toApiError(retry, parseProblemDetails(retry.text))
       return parseBody(retry, options.schema)
@@ -137,6 +158,9 @@ export function createApiClient({ baseUrl, timeoutMs = DEFAULT_TIMEOUT_MS }: Api
     post: writeMethod('POST'),
     put: writeMethod('PUT'),
     patch: writeMethod('PATCH'),
+    bindUser: (userId) => {
+      boundUserId = userId
+    },
   }
 }
 

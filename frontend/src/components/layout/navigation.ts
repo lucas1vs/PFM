@@ -1,15 +1,12 @@
 import {
   ArrowLeftRight,
+  CalendarClock,
   ChartColumn,
-  ChartPie,
   CreditCard,
   House,
   Palette,
   PiggyBank,
-  Receipt,
-  Repeat,
   Tags,
-  TrendingUp,
   Wallet,
   type LucideIcon,
 } from 'lucide-react'
@@ -28,24 +25,21 @@ export interface NavigationGroup {
 
 /** Menu do PFM. Ao criar a página de um módulo, basta preencher o `to` dele. */
 export const navigation: NavigationGroup[] = [
-  { label: 'Visão geral', items: [{ label: 'Início', icon: House, to: '/' }] },
   {
     label: 'Dia a dia',
     items: [
-      { label: 'Contas', icon: Wallet },
-      { label: 'Lançamentos', icon: ArrowLeftRight },
-      { label: 'Categorias', icon: Tags },
-      { label: 'Recorrências', icon: Repeat },
-      { label: 'Cartões', icon: CreditCard },
-      { label: 'Parcelamentos', icon: Receipt },
+      { label: 'Visão geral', icon: House, to: '/' },
+      { label: 'Fontes financeiras', icon: Wallet, to: '/fontes' },
+      { label: 'Movimentações', icon: ArrowLeftRight, to: '/movimentacoes' },
+      { label: 'Categorias', icon: Tags, to: '/categorias' },
     ],
   },
   {
-    label: 'Planejamento',
+    label: 'Próximos módulos',
     items: [
-      { label: 'Orçamento', icon: ChartPie },
+      { label: 'Cartões', icon: CreditCard },
+      { label: 'Planejamento', icon: CalendarClock },
       { label: 'Caixinhas', icon: PiggyBank },
-      { label: 'Patrimônio', icon: TrendingUp },
       { label: 'Relatórios', icon: ChartColumn },
     ],
   },

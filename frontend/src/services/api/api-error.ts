@@ -2,11 +2,12 @@
  * - `http`: a API respondeu com status de erro;
  * - `network`: não houve resposta (sem conexão, servidor fora do ar);
  * - `timeout`: a resposta demorou demais;
- * - `invalid-response`: a resposta veio com sucesso, mas fora do formato combinado.
+ * - `invalid-response`: a resposta veio com sucesso, mas fora do formato combinado;
+ * - `session-changed`: o cookie agora é de outro usuário (login em outra aba), e a escrita não foi feita.
  *
  * Requisição cancelada por quem chamou não é erro da API: continua sendo o `AbortError` do navegador.
  */
-export type ApiErrorKind = 'http' | 'network' | 'timeout' | 'invalid-response'
+export type ApiErrorKind = 'http' | 'network' | 'timeout' | 'invalid-response' | 'session-changed'
 
 export interface ApiErrorDetails {
   kind: ApiErrorKind
